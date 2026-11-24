@@ -32,6 +32,7 @@ CODE = [
     (0x4e9e60, 4, "panel player -> racer index"),
     (0x23b6230, 6, "balloon battle rule calc"),
     (0x23b7ef0, 4, "coin battle rule calc"),
+    (0x2f99ac, 4, "ui2d: translate store raises flags +0x58 bit 4 (matrix dirty)"),
     (0x3ea8c0, 12, "game text box: set text (len -1 = to the NUL), buffer +0x200, capacity +0x1f8"),
 ]
 SLOTS = [

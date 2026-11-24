@@ -12,6 +12,7 @@
 //   animations and sound, and checks again that the racer is the panel's own.
 // - While a battle rule runs, the plugin does nothing: the game shows its own notices there.
 #include <stdatomic.h>
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -136,15 +137,21 @@ static uint64_t pane_find(uint64_t p, const char *name, int depth)
     return 0;
 }
 
+// Flags +0x58 bit 4: the pane's matrix must be computed again (what the game's own setters raise)
+static void pane_dirty(uint64_t p) { wr8(p + PANE_FLAG, (uint8_t)(rd8(p + PANE_FLAG) | 0x10)); }
 static void pane_xy(uint64_t p, float x, float y)
 {
+    if (!p) return;
     memcpy(mkw_guest_ptr(p + PANE_T), &x, 4);
     memcpy(mkw_guest_ptr(p + PANE_T + 4), &y, 4);
+    pane_dirty(p);
 }
 static void pane_scale(uint64_t p, float x, float y)
 {
+    if (!p) return;
     memcpy(mkw_guest_ptr(p + PANE_S), &x, 4);
     memcpy(mkw_guest_ptr(p + PANE_S + 4), &y, 4);
+    pane_dirty(p);
 }
 static float pane_f(uint64_t p, int off) { float v; memcpy(&v, mkw_guest_ptr(p + off), 4); return v; }
 static void pane_show(uint64_t p, int on)
@@ -153,6 +160,12 @@ static void pane_show(uint64_t p, int on)
     uint8_t f = rd8(p + PANE_FLAG);
     wr8(p + PANE_FLAG, on ? (uint8_t)(f | 1) : (uint8_t)(f & ~1));
 }
+
+enum {   // groups of the staged entrance and exit
+    LEAF_A_ICON, LEAF_A_ICON2, LEAF_A_NAME, LEAF_A_BURST,     // attacker (Damaged part)
+    LEAF_V_ICON, LEAF_V_ICON2, LEAF_V_NAME, LEAF_V_BURST,     // victim (Hit part)
+    LEAF_ARROW, LEAF_H_TOMA, LEAF_H_AY, LEAF_N
+};
 
 // ---- one local player's HUD panel: its "¡AY!" (Damaged) and "¡TOMA!" (Hit) notices
 enum { MODE_NONE, MODE_TOMA, MODE_AY };
@@ -167,6 +180,18 @@ typedef struct {
     uint64_t vc, vc_id, vc_hide[6];                   // Hit's video chat marker (drawn, unused in a race)
     uint64_t arrow, arrow_text, arrow_win;            // its name label (N_CrownState_00, T_Name_00, W_window_00)
     int arrow_set;                                    // the label holds the arrow glyph
+    // leaves faded by the plugin (index: LEAF_*), their layout alpha, the alpha shown now
+    uint64_t leaf[LEAF_N];
+    uint8_t leaf_base[LEAF_N];
+    float leaf_now[LEAF_N];
+    uint64_t hit_icon, dmg_icon, hit_tname, dmg_tname, dmg_tmsg;
+    uint64_t dmg_inout, hit_inout;   // N_InOut_03 (Damaged body), N_InOut_01 (Hit body): driven by the plugin while shown
+    float hit_font, dmg_font, hit_icon_w, dmg_icon_w;
+    double t0;                 // pair start (seconds, QPC), < 0 none
+    int arming;                // a pair waits for both halves to open before its staged entrance starts
+    double arm_t;              // when it began waiting (it waits at most 0.25 s)
+    float rest[6];             // victim portrait (x, y, scale) and name (x, y, scale) once its notice settled
+    int rest_ok;
     float root_w, root_h;
     int mode;
     int32_t shown[2];          // racer shown by each control's last pending notice
@@ -265,6 +290,44 @@ static void panel_init(Panel *p)
         p->arrow = 0;
         api->log("hit-notifications: arrow label not found, pair shown without arrow");
     }
+    p->hit_icon = pane_find(hit, "N_CharaIcon_00", 0);
+    p->dmg_icon = pane_find(dmg, "N_CharaIcon_00", 0);
+    uint64_t hi = pane_find(p->hit_icon, "P_CharaIcon_00", 0), di = pane_find(p->dmg_icon, "P_CharaIcon_00", 0);
+    // the names the controls fill (their own +0x1c0 pane wrappers, not the video chat marker's)
+    p->hit_tname = ptr_at(ptr_at(p->ctrl[1] + 0x1c0) + WRAPPER_PANE);
+    p->dmg_tname = ptr_at(ptr_at(p->ctrl[0] + 0x1c0) + WRAPPER_PANE);
+    if (!is_pane(p->hit_tname) || !pane_is(p->hit_tname, "T_Name_00")) p->hit_tname = 0;
+    if (!is_pane(p->dmg_tname) || !pane_is(p->dmg_tname, "T_Name_00")) p->dmg_tname = 0;
+    p->dmg_tmsg = pane_find(p->dmg_msg, "T_Msg_00", 0);
+    if (!p->hit_icon || !p->dmg_icon || !hi || !di || !p->hit_tname || !p->dmg_tname || !p->dmg_tmsg) {
+        api->log("hit-notifications: portrait panes differ, native style kept");
+        return;
+    }
+    p->hit_icon_w = pane_f(hi, PANE_SIZE);
+    p->dmg_icon_w = pane_f(di, PANE_SIZE);
+    p->hit_font = pane_f(p->hit_tname, 0xfc);   // nn::ui2d::TextBox font size (w, h) at +0xf8
+    p->dmg_font = pane_f(p->dmg_tname, 0xfc);
+    if (!(p->hit_font > 1 && p->dmg_font > 1 && p->hit_icon_w > 1 && p->dmg_icon_w > 1)) {
+        api->log("hit-notifications: portrait sizes unreadable, native style kept");
+        return;
+    }
+    const uint64_t leaves[LEAF_N] = {
+        di, pane_find(p->dmg_icon, "P_CharaIcon_01", 0), p->dmg_tname, pane_find(p->dmg_pict, "P_pict_00", 0),
+        hi, pane_find(p->hit_icon, "P_CharaIcon_01", 0), p->hit_tname, p->hit_base,
+        p->arrow_text, p->hit_msg, p->dmg_tmsg};
+    for (int k = 0; k < LEAF_N; ++k) {
+        p->leaf[k] = leaves[k];
+        p->leaf_base[k] = leaves[k] ? rd8(leaves[k] + PANE_ALPHA) : 0;
+        if (k == LEAF_A_ICON || k == LEAF_V_ICON || k == LEAF_A_NAME || k == LEAF_V_NAME || k == LEAF_ARROW ||
+            k >= LEAF_H_TOMA)
+            p->leaf_base[k] = 255;
+        p->leaf_now[k] = 0;
+    }
+    p->dmg_inout = pane_find(dmg, "N_InOut_03", 0);
+    p->hit_inout = rd64(p->hit_icon + PANE_PARENT);
+    if (!is_pane(p->hit_inout) || !pane_is(p->hit_inout, "N_InOut_01")) p->hit_inout = 0;
+    p->t0 = -1;
+    p->rest_ok = 0;
     p->root_w = pane_f(root, PANE_SIZE);
     p->root_h = pane_f(root, PANE_SIZE + 4);
     p->ready = 1;
@@ -287,15 +350,15 @@ static Place place_for(const Panel *p)
     Place pl;
     float w = p->root_w > 0 ? p->root_w : 1920, h = p->root_h > 0 ? p->root_h : 1080;
     pl.scale = h >= 1000 ? 1.0f : 0.75f;
-    pl.d = 118 * pl.scale;
+    pl.d = 120 * pl.scale;
     pl.cx = -w / 2 + (w >= 1900 ? 300 : 210) * pl.scale + pl.d;
     pl.cy = h / 2 * 0.30f;
     pl.dmg_scale = 0.93f;
     pl.dmg_dy = -100;
     pl.name_y = 8;
     pl.head_y = 100;
-    pl.arrow_s = 4.5f;
-    pl.arrow_dy = 6;
+    pl.arrow_s = 2.9f;   // global scale of the arrow glyph against the victim portrait
+    pl.arrow_dy = 0;
     pl.name_s = 0.95f;
     return pl;
 }
@@ -321,46 +384,170 @@ static void tune_reload(void)
 
 static void pane_alpha(uint64_t p, uint8_t a) { if (p) wr8(p + PANE_ALPHA, a); }
 
+// nn::ui2d::Pane global matrix (3x4, row major) at +0x70: scale m00 +0x70, x +0x7c, y +0x8c. Written by the game when
+// it lays the panes out, after the plugin's calc hook: what the plugin reads is the previous frame.
+static float gsc(uint64_t p) { return pane_f(p, 0x70); }
+static float gx(uint64_t p) { return pane_f(p, 0x7c); }
+static float gy(uint64_t p) { return pane_f(p, 0x8c); }
+
+// A pane's global placement (no rotation in these layouts). Container panes keep their own matrix; for a leaf it is
+// derived from its parent's matrix and its own local values, which stays right while the leaf is faded out.
+typedef struct { float x, y, s; } Glb;
+static int glb_ok(const Glb *g)
+{
+    return g->s > 0.01f && g->s < 20 && g->x > -1e4f && g->x < 1e4f && g->y > -1e4f && g->y < 1e4f;
+}
+static int glb_mtx(uint64_t p, Glb *g)
+{
+    if (!p) return 0;
+    g->s = gsc(p); g->x = gx(p); g->y = gy(p);
+    return glb_ok(g);
+}
+static int glb_parent(uint64_t p, Glb *g) { return p && glb_mtx(rd64(p + PANE_PARENT), g); }
+static int glb_leaf(uint64_t p, Glb *g)
+{
+    Glb q;
+    if (!glb_parent(p, &q)) return 0;
+    g->s = q.s * pane_f(p, PANE_S);
+    g->x = q.x + q.s * pane_f(p, PANE_T);
+    g->y = q.y + q.s * pane_f(p, PANE_T + 4);
+    return glb_ok(g);
+}
+
+// Places pane p (scale and position) so that `ref` (p, or a pane inside p whose placement relative to p is read from
+// the last frame's matrices) is drawn at (tx, ty) with global scale ts. Not cumulative: every frame is solved from the
+// parent's matrix, so a stale matrix cannot make it drift. ts <= 0 keeps the scale.
+static void place(uint64_t p, uint64_t ref, int ref_is_leaf, float tx, float ty, float ts)
+{
+    Glb par, pg, rg;
+    if (!glb_parent(p, &par) || !glb_mtx(p, &pg)) return;
+    if (!(ref == p ? (rg = pg, 1) : ref_is_leaf ? glb_leaf(ref, &rg) : glb_mtx(ref, &rg))) return;
+    float own = pane_f(p, PANE_S);
+    float k = rg.s / pg.s;                      // ref's scale inside p
+    float ns = ts > 0 ? ts / (par.s * k) : own;  // p's new local scale
+    if (!(ns > 0.05f && ns < 8)) return;
+    // ref's offset from p, in p's local units, then p's new local position
+    float ox = (rg.x - pg.x) / pg.s, oy = (rg.y - pg.y) / pg.s;
+    float lx = (tx - par.x) / par.s - ox * ns, ly = (ty - par.y) / par.s - oy * ns;
+    pane_scale(p, ns, ns);
+    pane_xy(p, lx, ly);
+}
+
+static double now_s(void)
+{
+    static LARGE_INTEGER f;
+    LARGE_INTEGER c;
+    if (!f.QuadPart) QueryPerformanceFrequency(&f);
+    QueryPerformanceCounter(&c);
+    return (double)c.QuadPart / (double)f.QuadPart;
+}
+
+// Staged entrance and exit (seconds from the pair's start): attacker, arrow, victim, header; the header leaves first,
+// then the pair together.
+enum { G_ATTACKER, G_ARROW, G_VICTIM, G_HEADER };
+static const float stage_in[4] = {0.00f, 0.08f, 0.16f, 0.24f};
+#define T_FADE 0.12f
+#define T_HEADER_OUT 1.84f
+#define T_PAIR_OUT 2.00f
+#define T_CLOSE 2.24f
+static float envelope(int g, double t)
+{
+    if (t < 0) return 0;
+    float a = (float)((t - stage_in[g]) / T_FADE);
+    float out = g == G_HEADER ? T_HEADER_OUT : T_PAIR_OUT;
+    float b = (float)((out + 0.2 - t) / 0.2);
+    if (a > b) a = b;
+    return a < 0 ? 0 : a > 1 ? 1 : a;
+}
+
+static void panel_fade(Panel *p, double t, int toma)
+{
+    static double last;
+    double now = now_s();
+    float dt = (float)(now - last);
+    last = now;
+    if (dt > 0.1f || dt < 0) dt = 0.1f;
+    for (int k = 0; k < LEAF_N; ++k) {
+        if (!p->leaf[k]) continue;
+        int g = k <= LEAF_A_BURST ? G_ATTACKER : k <= LEAF_V_BURST ? G_VICTIM : k == LEAF_ARROW ? G_ARROW : G_HEADER;
+        float target = envelope(g, t);
+        if ((k == LEAF_H_TOMA && !toma) || (k == LEAF_H_AY && toma)) target = 0;
+        // rate limit: a new notice over an open one never jumps
+        float step = dt / T_FADE, d = target - p->leaf_now[k];
+        if (d > step) d = step;
+        if (d < -step) d = -step;
+        p->leaf_now[k] += d;
+        pane_alpha(p->leaf[k], (uint8_t)(p->leaf_base[k] * p->leaf_now[k] + 0.5f));
+    }
+}
+
 static void panel_layout(Panel *p)
 {
     tune_reload();
     Place pl = place_for(p);
-    float s = pl.scale, ds = pl.dmg_scale * s;
+    float s = pl.scale;
     int toma = p->mode != MODE_AY;
-    // attacker on the left (Damaged part), victim on the right (Hit part)
-    // the part's own scale is animated by the game: the size goes on its N_All_00
-    pane_xy(p->part[0], pl.cx - pl.d, pl.cy + pl.dmg_dy * s);
-    // as the secondary half of a ¡TOMA! the Damaged part shows the panel's own racer with a smaller icon
-    float dk = p->mode == MODE_TOMA ? 1.35f : 1.0f;
-    pane_scale(p->dmg_all, pl.dmg_scale * dk, pl.dmg_scale * dk);
+    // Closed is state 1 of both controls' state machines (+0x230 Hit, +0x238 Damaged)
+    if (p->arming && ((rd32(p->ctrl[1] + 0x230) != 1 && rd32(p->ctrl[0] + 0x238) != 1) || now_s() - p->arm_t > 0.25)) {
+        p->arming = 0;
+        p->t0 = now_s();
+    }
+    double t = p->t0 >= 0 ? now_s() - p->t0 : -1;
+
+    // the victim (Hit part) is placed directly; everything else follows its portrait as the game draws it
     pane_xy(p->part[1], pl.cx + pl.d, pl.cy);
     pane_scale(p->part[1], s, s);
     pane_show(p->part[1], 1);
-    pane_xy(p->dmg_name, 0, pl.name_y);
-    pane_scale(p->dmg_name, pl.name_s, pl.name_s);
-    // one header, centred over the pair; the native burst stays behind the other racer's portrait (the victim of a
-    // ¡TOMA!, the attacker of an ¡AY!), as in a battle
-    pane_show(p->hit_msg, toma);
-    pane_xy(p->hit_msg, -pl.d / s, pl.head_y);   // N_InOut_01 opens at scale 1
-    pane_show(p->hit_base, toma);
-    pane_show(p->dmg_msg, !toma);
-    pane_xy(p->dmg_msg, pl.d / ds, (pl.head_y * 0.6f * s - pl.dmg_dy * s) / ds - 30);
-    pane_scale(p->dmg_msg, 0.8f * s / ds, 0.8f * s / ds);
-    pane_show(p->dmg_pict, !toma);
-    if (verbose > 1) {   // research: effective scale chain of the attacker portrait
-        static int n;
-        if (++n % 120 == 0) {
-            uint64_t icon = pane_find(p->part[0], "P_CharaIcon_00", 0);
-            char line[900]; size_t len = 0;
-            for (uint64_t q = icon; q && len + 80 < sizeof line; q = rd64(q + PANE_PARENT)) {
-                len += (size_t)snprintf(line + len, sizeof line - len, " %.16s s=%.2f t=%.0f,%.0f", (const char *)mkw_guest_ptr(q + PANE_NAME),
-                                        pane_f(q, PANE_S), pane_f(q, PANE_T), pane_f(q, PANE_T + 4));
-                if (q == p->part[0]) break;
-            }
-            api->log("dmg chain:%s", line);
-        }
+    Glb hi, hn;
+    int live = glb_mtx(p->hit_icon, &hi) && hi.s > 0.2f && glb_leaf(p->hit_tname, &hn);
+    // the victim's settled placement (Opened for a while) is the reference: the attacker does not copy its In pop
+    if (live && rd32(p->ctrl[1] + 0x230) == 0 && rd32(p->ctrl[1] + 0x234) > 12) {
+        const float r[6] = {hi.x, hi.y, hi.s, hn.x, hn.y, hn.s};
+        memcpy(p->rest, r, sizeof r);
+        p->rest_ok = 1;
     }
-    // the arrow: the Hit part's video chat name label, holding an arrow glyph, between the two portraits
+    if (p->rest_ok) {
+        hi.x = p->rest[0]; hi.y = p->rest[1]; hi.s = p->rest[2];
+        hn.x = p->rest[3]; hn.y = p->rest[4]; hn.s = p->rest[5];
+        live = 1;
+    }
+    if (live) {
+        float lx = hi.x - 2 * pl.d;
+        // the attacker portrait: same drawn size (the two parts use 75 and 80 unit icons), same height, 2d to the left
+        {
+            Glb par, ag, ig;
+            if (glb_parent(p->dmg_all, &par) && glb_mtx(p->dmg_all, &ag) && glb_mtx(p->dmg_icon, &ig)) {
+                float ns = hi.s * p->hit_icon_w / p->dmg_icon_w / (par.s * (ig.s / ag.s));
+                if (ns > 0.05f && ns < 8) pane_scale(p->dmg_all, ns, ns);
+            }
+        }
+        place(p->part[0], p->dmg_icon, 0, lx, hi.y, -1);
+        // names: same type size and height, centred under their portraits; two long names shrink together just
+        // enough not to meet (text length +0x208 in UTF-16 units, glyph width +0xf8, about 0.6 of it per glyph)
+        float wl = (float)rd32(p->dmg_tname + 0x208) * pane_f(p->dmg_tname, 0xf8) / p->dmg_font;
+        float wr = (float)rd32(p->hit_tname + 0x208) * pane_f(p->hit_tname, 0xf8) / p->hit_font;
+        float need = 0.6f * p->hit_font * hn.s * (wl + wr) * 0.5f, room = 2 * pl.d - 22 * s;
+        float fit = need > room && need > 0 ? room / need : 1;
+        if (fit < 0.6f) fit = 0.6f;
+        place(p->dmg_name, p->dmg_tname, 1, lx, hn.y, hn.s * fit * p->hit_font / p->dmg_font);
+        place(p->hit_tname, p->hit_tname, 1, hi.x, hn.y, hn.s * fit);
+        // one header, centred over the pair, above the portraits
+        float hy = hi.y + 0.5f * p->hit_icon_w * hi.s + 44 * s;
+        place(p->hit_msg, p->hit_msg, 1, hi.x - pl.d, hy, -1);
+        Glb hm;
+        float head_s = glb_leaf(p->hit_msg, &hm) ? hm.s : hi.s;
+        place(p->dmg_msg, p->dmg_tmsg, 1, hi.x - pl.d, hy, head_s);
+        // the arrow, halfway, at portrait height
+        // the arrow, at portrait height, in the free gap: the burst sits on the right in a ¡TOMA!, on the left in an ¡AY!
+        float ax = hi.x - pl.d + (toma ? -24 : 14) * s;
+        if (p->arrow && p->arrow_set) place(p->arrow, p->arrow_text, 1, ax, hi.y + pl.arrow_dy * s, hi.s * pl.arrow_s);
+    }
+    // the native bursts mark the other racer; smaller than in a battle so they leave room for the arrow
+    pane_show(p->hit_msg, toma);
+    pane_show(p->hit_base, toma);
+    pane_scale(p->hit_base, 0.62f, 0.62f);
+    pane_show(p->dmg_msg, !toma);
+    pane_show(p->dmg_pict, !toma);
     if (p->arrow && p->arrow_set) {
         pane_show(p->vc, 1);
         pane_alpha(p->vc_id, 255);
@@ -369,11 +556,29 @@ static void panel_layout(Panel *p)
         pane_show(p->arrow_win, 0);
         for (uint64_t q = p->arrow_text; q && q != p->vc; q = rd64(q + PANE_PARENT)) {   // N_Name_00 starts hidden
             pane_show(q, 1);
-            if (rd8(q + PANE_ALPHA) == 0) pane_alpha(q, 255);
+            if (q != p->arrow_text && rd8(q + PANE_ALPHA) == 0) pane_alpha(q, 255);
         }
-        // Hit part > N_All_00 > N_LR_00 > N_InOut_01 (opens at 1) > L_VideoChat_00 at (0,-68) x0.65 > N_All_00 > N_ID_00
-        pane_xy(p->arrow, -pl.d / (0.65f * s), (pl.arrow_dy + 68) / 0.65f);
-        pane_scale(p->arrow, pl.arrow_s, pl.arrow_s);
+    }
+    panel_fade(p, t, toma);
+    if (verbose > 1) {
+        static int n;
+        if (++n % 30 == 0)
+        {
+            Glb a = {0}, b = {0}, c = {0}, d = {0}, e = {0}, f = {0};
+            glb_mtx(p->hit_icon, &a); glb_mtx(p->dmg_icon, &b); glb_leaf(p->hit_tname, &c); glb_leaf(p->dmg_tname, &d);
+            if (p->arrow) glb_leaf(p->arrow_text, &e);
+            glb_leaf(toma ? p->hit_msg : p->dmg_tmsg, &f);
+            Glb pp = {0}, pg = {0}, ag = {0};
+            glb_parent(p->part[0], &pp); glb_mtx(p->part[0], &pg); glb_mtx(p->dmg_all, &ag);
+            api->log("geom part0 local (%.1f,%.1f) s %.2f glb (%.1f,%.1f) %.2f parent (%.1f,%.1f) %.2f all (%.1f,%.1f) %.2f "
+                     "all local (%.1f,%.1f) %.2f", pane_f(p->part[0], PANE_T), pane_f(p->part[0], PANE_T + 4),
+                     pane_f(p->part[0], PANE_S), pg.x, pg.y, pg.s, pp.x, pp.y, pp.s, ag.x, ag.y, ag.s,
+                     pane_f(p->dmg_all, PANE_T), pane_f(p->dmg_all, PANE_T + 4), pane_f(p->dmg_all, PANE_S));
+            api->log("geom t=%.2f icons %.2f (%.0f,%.0f) / %.2f (%.0f,%.0f) names %.1f/%.1f px at (%.0f,%.0f)/(%.0f,%.0f) "
+                     "arrow %.2f (%.0f,%.0f) head %.2f (%.0f,%.0f)", t, a.s * p->hit_icon_w, a.x, a.y,
+                     b.s * p->dmg_icon_w, b.x, b.y, c.s * p->hit_font, d.s * p->dmg_font, c.x, c.y, d.x, d.y, e.s, e.x,
+                     e.y, f.s, f.x, f.y);
+        }
     }
 }
 
@@ -437,6 +642,10 @@ static void notice_update(MkwCpu *c, int toma)
             p->shown[toma] = shown;
             p->secondary = !toma;
             p->secondary_racer = check;   // the panel's racer: attacker of a ¡TOMA!, victim of an ¡AY!
+            // a new pair starts its staged entrance; one arriving over an open pair keeps it on screen
+            double tn = now_s();
+            if (p->t0 >= 0 && tn - p->t0 < T_CLOSE) p->t0 = tn - (stage_in[G_HEADER] + T_FADE);
+            else { p->t0 = -1; p->arming = 1; p->arm_t = tn; }
             if (verbose) api->log("pair: %s shows racer %d (panel racer %d)%s", toma ? "TOMA" : "AY", shown, check,
                                   in_battle(now) ? " from the battle" : "");
         }
@@ -456,16 +665,57 @@ static void notice_update(MkwCpu *c, int toma)
     }
     // 4. one pair, one lifetime: the Damaged half stays open 60 frames, the Hit half 120. While both are open the
     //    Damaged timer follows the Hit one at half speed, so both halves close together.
-    if (!toma) {
-        uint64_t hit = p->ctrl[1];
-        if (rd32(ctrl + 0x238) == 0 && rd32(hit + 0x230) == 0) wr32(ctrl + 0x23c, rd32(hit + 0x234) / 2);
+    //    Both timers follow the wall clock, so the pair lasts the same at 30 and 60 fps and closes at T_CLOSE, when
+    //    the plugin's fade has already hidden it.
+    if (p->t0 >= 0) {
+        double t = now_s() - p->t0;
+        int32_t f = (int32_t)(t / T_CLOSE * 120);
+        if (f > 120) f = 120;
+        if (toma && rd32(ctrl + 0x230) == 0) wr32(ctrl + 0x234, f);
+        if (!toma && rd32(ctrl + 0x238) == 0) wr32(ctrl + 0x23c, f / 2);
+    }
+    if (verbose > 2 && p->mode == MODE_TOMA && !toma) {   // research: the Damaged half of a ¡TOMA!
+        static int n; static int32_t last_state = -9;
+        int32_t st = rd32(ctrl + 0x238);
+        if (st != last_state || (++n % 20) == 0)
+            api->log("trace dmg state %d timer %d pending %d shown %d check %d inout a=%u t0=%.3f", st, rd32(ctrl + 0x23c),
+                     rd8(ctrl + DMG_PENDING), rd32(ctrl + DMG_ATTACKER), rd32(ctrl + DMG_VICTIM),
+                     p->dmg_inout ? rd8(p->dmg_inout + PANE_ALPHA) : 0, p->t0 >= 0 ? now_s() - p->t0 : -1.0);
+        last_state = st;
     }
     // 5. the placement, every frame
     panel_layout(p);
 }
 
-static void toma_update(MkwCpu *c) { notice_update(c, 1); api->call_original(c); }
-static void ay_update(MkwCpu *c) { notice_update(c, 0); api->call_original(c); }
+// The two controls' bodies (N_InOut_03, N_InOut_01) fade in and out with their own In and Out animations, which differ
+// in length and delay between the controls. With their "influenced alpha" flag (+0x58 bit 1) off, the plugin's staged
+// fade of the leaves alone decides what is seen; the scales still animate and are matched by the placement.
+static void notice_post(MkwCpu *c, int toma)
+{
+    uint64_t ctrl = c->x[0];
+    Panel *p = NULL;
+    for (int i = 0; i < npanels; ++i) if (panels[i].ctrl[toma] == ctrl) p = &panels[i];
+    if (!p || p->ready != 1) return;
+    uint64_t body = toma ? p->hit_inout : p->dmg_inout;
+    if (body) wr8(body + PANE_FLAG, (uint8_t)(rd8(body + PANE_FLAG) & ~0x02));
+}
+
+static void toma_update(MkwCpu *c)
+{
+    uint64_t ctrl = c->x[0];
+    notice_update(c, 1);
+    api->call_original(c);
+    c->x[0] = ctrl;
+    notice_post(c, 1);
+}
+static void ay_update(MkwCpu *c)
+{
+    uint64_t ctrl = c->x[0];
+    notice_update(c, 0);
+    api->call_original(c);
+    c->x[0] = ctrl;
+    notice_post(c, 0);
+}
 
 // ---- install
 static int mapped(uint64_t a, size_t n)

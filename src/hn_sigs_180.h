@@ -160,6 +160,11 @@ static const HnCodeWord hn_code_180[] = {
     {0x23b7ef4, 0x00000000},
     {0x23b7ef8, 0x00000000},
     {0x23b7efc, 0x00000000},
+    // ui2d: translate store raises flags +0x58 bit 4 (matrix dirty)
+    {0x2f99ac, 0x394161f0},
+    {0x2f99b0, 0xbd0031e4},
+    {0x2f99b4, 0x321c0210},
+    {0x2f99b8, 0x390161f0},
     // game text box: set text (len -1 = to the NUL), buffer +0x200, capacity +0x1f8
     {0x3ea8c0, 0xd503237f},
     {0x3ea8c4, 0xa9be7bfd},
