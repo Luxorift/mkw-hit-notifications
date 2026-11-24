@@ -437,6 +437,8 @@ static void notice_update(MkwCpu *c, int toma)
             p->shown[toma] = shown;
             p->secondary = !toma;
             p->secondary_racer = check;   // the panel's racer: attacker of a ¡TOMA!, victim of an ¡AY!
+            if (verbose) api->log("pair: %s shows racer %d (panel racer %d)%s", toma ? "TOMA" : "AY", shown, check,
+                                  in_battle(now) ? " from the battle" : "");
         }
     } else if (!pending && p->secondary == toma) {
         set_pending(ctrl, toma, p->secondary_racer, p->secondary_racer);
