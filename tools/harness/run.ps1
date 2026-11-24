@@ -9,6 +9,9 @@ if ($game -like 'D:\Juegos*') { throw 'refusing to run the playable install' }
 $runs = Join-Path $root 'runs'
 New-Item -ItemType Directory -Force -Path $runs | Out-Null
 Get-Process mkw -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$game*" } | Stop-Process -Force
+$t = (Get-Date).AddSeconds(20)
+while ((Get-Process mkw -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$game*" }) -and (Get-Date) -lt $t) { Start-Sleep -Milliseconds 300 }
+Start-Sleep -Milliseconds 800   # the instance lock and the control pipe go with the process
 $env:MKW_CTL = 'mkwctl'
 foreach ($kv in $Set) { $k, $v = $kv -split '=', 2; Set-Item -Path "env:$k" -Value $v }
 $ctl = Join-Path $game 'mkwctl.ctl'

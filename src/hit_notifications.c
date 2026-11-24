@@ -427,16 +427,18 @@ static void notice_update(MkwCpu *c, int toma)
     // 2. a pending notice on this control (the plugin's or, in a battle, the game's) makes it the primary one; the
     //    other control of the panel then shows the panel's own racer on the other side of the arrow
     int pending = rd8(ctrl + (toma ? HIT_PENDING : DMG_PENDING)) == 1;
-    if (pending) {
-        int32_t shown = rd32(ctrl + (toma ? HIT_VICTIM : DMG_ATTACKER));
-        int32_t check = rd32(ctrl + (toma ? HIT_ATTACKER : DMG_VICTIM));
+    int32_t shown = rd32(ctrl + (toma ? HIT_VICTIM : DMG_ATTACKER));
+    int32_t check = rd32(ctrl + (toma ? HIT_ATTACKER : DMG_VICTIM));
+    // the secondary half shows the panel's own racer (shown == checked); a real notice never does, so a pending
+    // secondary still waiting to be taken by the game is not mistaken for a new notice
+    if (pending && shown != check) {
         if (p->mode != (toma ? MODE_TOMA : MODE_AY) || p->shown[toma] != shown) {
             p->mode = toma ? MODE_TOMA : MODE_AY;
             p->shown[toma] = shown;
             p->secondary = !toma;
             p->secondary_racer = check;   // the panel's racer: attacker of a ¡TOMA!, victim of an ¡AY!
         }
-    } else if (p->secondary == toma) {
+    } else if (!pending && p->secondary == toma) {
         set_pending(ctrl, toma, p->secondary_racer, p->secondary_racer);
         p->shown[toma] = p->secondary_racer;
         p->secondary = -1;
