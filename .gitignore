@@ -1,0 +1,7 @@
+work/
+build/
+dist/
+*.dll
+*.exe
+*.nso
+*.bin
