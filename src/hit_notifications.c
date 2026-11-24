@@ -52,7 +52,7 @@ static int in_battle(uint64_t now) { return now - atomic_load(&battle_seen_ms) <
 // ---- game layout (Mario Kart World 1.8.0)
 enum {
     KART_OF_UPDATER = 0x48, SIM_HOLDER = 0x88, SIM = 0x160, SIM_OWNER = 0x10, SIM_KART = 0x18, OWNER_RACER = 0x10,
-    KART_REACTION = 0x150, REACTION_TYPE = 0x20, REACTION_ATTACKER = 0x28,
+    KART_REACTION = 0x150, VM_ACTION = 0x158, ACTION_INK = 0x1ac, REACTION_TYPE = 0x20, REACTION_ATTACKER = 0x28,
     CTRL_LAYOUT = 0x48, LAYOUT_PART = 8, PART_ACTIVE = 0x4c, CTRL_PANEL_PLAYER_SLOT = 0x98,
     HIT_VICTIM = 0x278, HIT_PENDING = 0x27c, HIT_ATTACKER = 0x280,
     DMG_ATTACKER = 0x280, DMG_PENDING = 0x284, DMG_VICTIM = 0x288,
@@ -62,7 +62,7 @@ enum {
 
 // ---- development only (MKW_HIT_NOTIFICATIONS_DEMO=1): a made-up hit every few seconds, alternating "¡TOMA!" and
 // "¡AY!" for racer 0, to judge the layout quickly. Never evidence that hits are detected.
-static int demo;
+static int demo;   // number of local racers (0, 1, ...) the made-up hits go to
 static const int32_t demo_me = 0;
 static void demo_tick(uint64_t now)
 {
@@ -70,10 +70,11 @@ static void demo_tick(uint64_t now)
     static int n;
     if (now < next) return;
     next = now + 4000;
-    int32_t other = 1 + (n % 11);
+    int32_t me = (n >> 1) % demo;
+    int32_t other = 4 + (n % 11);
     lock();
-    if (n++ & 1) hn_push(&hits, demo_me, other, 1, now);
-    else hn_push(&hits, other, demo_me, 1, now);
+    if (n++ & 1) hn_push(&hits, me, other, 1, now);
+    else hn_push(&hits, other, me, 1, now);
     unlock();
 }
 
@@ -217,6 +218,23 @@ static void kart_update(MkwCpu *c)
                 api->log("research reaction racer %d type %d sub %d attacker %d", victim, type, rd32(reaction + 0x24), attacker);
             last_type[k] = type;
         }
+    }
+    // the Blooper's ink: VehicleMoveAction ([holder+0x158]) +0x1ac rises from 0 on an inked kart. Its author is the
+    // only racer who used a Blooper in the last 3 s (two Bloopers in that window: nobody is named).
+    uint64_t action = ptr_at(holder + VM_ACTION);
+    if (action && victim >= 0 && victim < HN_MAX_RACERS) {
+        static int32_t ink_prev[HN_MAX_RACERS];
+        int32_t ink = rd32(action + ACTION_INK);
+        if (ink > 0 && ink_prev[victim] <= 0) {
+            int32_t user = -1;
+            lock();
+            if (gesso[0].ms && now - gesso[0].ms < 3000 && (!gesso[1].ms || now - gesso[1].ms >= 3000 || gesso[1].user == gesso[0].user))
+                user = gesso[0].user;
+            if (user >= 0 && user != victim) hn_push(&hits, victim, user, 100 + ITEM_GESSO, now);
+            unlock();
+            if (verbose) api->log("item: racer %d inked (level %d), by racer %d", victim, ink, user);
+        }
+        ink_prev[victim] = ink;
     }
     if (demo && victim == demo_me) demo_tick(now);
 }
@@ -932,6 +950,16 @@ static void loaded(void *user)
              api->port_version);
 }
 
+// development only (MKW_HIT_NOTIFICATIONS_MIRROR=1): players 2 to 4 press what player 1 presses, so one scripted
+// controller drives a split-screen test
+static atomic_ullong mirror_buttons;
+static void mirror_pad(MkwPad *pad, void *user)
+{
+    (void)user;
+    if (pad->player == 0) atomic_store(&mirror_buttons, pad->buttons);
+    else if (pad->player < 4) pad->buttons |= atomic_load(&mirror_buttons);
+}
+
 MKW_PLUGIN_EXPORT int mkw_plugin_init(const MkwPluginApi *runtime, uint32_t version, const char **message)
 {
     if (version < 1 || runtime->size < offsetof(MkwPluginApi, notice) + sizeof runtime->notice) {
@@ -949,8 +977,12 @@ MKW_PLUGIN_EXPORT int mkw_plugin_init(const MkwPluginApi *runtime, uint32_t vers
     verbose = v ? atoi(v) : 0;
     const char *rs = getenv("MKW_HIT_NOTIFICATIONS_RESEARCH");
     research = rs && *rs == '1';
+    const char *mi = getenv("MKW_HIT_NOTIFICATIONS_MIRROR");
+    if (mi && *mi == '1' && runtime->size >= offsetof(MkwPluginApi, input_filter) + sizeof runtime->input_filter)
+        api->input_filter(mirror_pad, NULL);
     const char *d = getenv("MKW_HIT_NOTIFICATIONS_DEMO");
-    demo = d && *d == '1';
+    demo = d ? atoi(d) : 0;
+    if (demo < 0 || demo > 4) demo = 0;
     const char *st = getenv("MKW_HIT_NOTIFICATIONS_STYLE");
     hybrid = !(st && !strcmp(st, "native"));
     api->on_game_loaded(loaded, NULL);

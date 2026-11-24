@@ -39,6 +39,8 @@ CODE = [
     (0xc75dc0, 8, "racer list from handle"),
     (0x8f8b10, 11, "racer entry: team (0 outside team play)"),
     (0x584ac0, 8, "state machine: change state (sm, state)"),
+    (0xa4a6f4, 4, "VehicleMoveAction: Blooper ink level at +0x1ac"),
+    (0xa49c4c, 4, "VehicleMove: VehicleMoveAction at +0x158"),
     (0x2f99ac, 4, "ui2d: translate store raises flags +0x58 bit 4 (matrix dirty)"),
     (0x3ea8c0, 12, "game text box: set text (len -1 = to the NUL), buffer +0x200, capacity +0x1f8"),
 ]

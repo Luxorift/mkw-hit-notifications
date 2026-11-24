@@ -216,6 +216,16 @@ static const HnCodeWord hn_code_180[] = {
     {0x584ad4, 0x39413008},
     {0x584ad8, 0x7100051f},
     {0x584adc, 0x540011e0},
+    // VehicleMoveAction: Blooper ink level at +0x1ac
+    {0xa4a6f4, 0x9106b2bc},
+    {0xa4a6f8, 0xaa1303e1},
+    {0xa4a6fc, 0x97e66395},
+    {0xa4a700, 0xb900081f},
+    // VehicleMove: VehicleMoveAction at +0x158
+    {0xa49c4c, 0xf940aea0},
+    {0xa49c50, 0xaa1303e1},
+    {0xa49c54, 0xaa1403e2},
+    {0xa49c58, 0x940001fa},
     // ui2d: translate store raises flags +0x58 bit 4 (matrix dirty)
     {0x2f99ac, 0x394161f0},
     {0x2f99b0, 0xbd0031e4},
