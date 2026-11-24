@@ -42,6 +42,9 @@ typedef struct {
 void hn_reset(HnState *s);
 void hn_cursor_reset(HnCursor *c, const HnState *s);
 
+// Records a hit directly (development demo, item effects found elsewhere). Returns 1 when valid.
+int hn_push(HnState *s, int32_t victim, int32_t attacker, int32_t type, uint64_t now_ms);
+
 // One kart's reaction state after its update. Returns 1 when it records a new hit.
 int hn_observe(HnState *s, uint64_t key, int32_t victim, int32_t type, int32_t attacker, uint64_t now_ms);
 

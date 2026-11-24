@@ -25,11 +25,14 @@ CODE = [
     (0x4f7d90, 4, "Damaged calc"),
     (0x19f910, 10, "Damaged closed state: pending +0x284 -> In"),
     (0x2486c84, 17, "Damaged In: victim +0x288 must be the panel's racer"),
+    (0x2486b50, 12, "Damaged Opened: 60 frames (45 with a pending notice), timer +0x23c"),
+    (0x24878e0, 10, "Hit Opened: 120 frames, timer +0x234"),
     (0x2488164, 4, "Hit onMessage: hit message hash 0x89fac60e"),
     (0x2487364, 4, "Damaged onMessage: hit message hash 0x89fac60e"),
     (0x4e9e60, 4, "panel player -> racer index"),
     (0x23b6230, 6, "balloon battle rule calc"),
     (0x23b7ef0, 4, "coin battle rule calc"),
+    (0x3ea8c0, 12, "game text box: set text (len -1 = to the NUL), buffer +0x200, capacity +0x1f8"),
 ]
 SLOTS = [
     (0x362fc20, 0x1dede0, "kart update"),

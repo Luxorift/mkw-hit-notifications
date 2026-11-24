@@ -1,5 +1,5 @@
 # Drives player 1 and screenshots shortly after each new log line matching Pattern.
-param([string]$Pattern = 'notice: ', [int]$Seconds = 120, [string]$Shots, [int]$MaxShots = 8, [switch]$NoDrive)
+param([string]$Pattern = 'notice: ', [int]$Seconds = 120, [string]$Shots, [int]$MaxShots = 8, [switch]$NoDrive, [int]$Delay = 350)
 $c = Join-Path $PSScriptRoot 'ctl.ps1'
 $step = Join-Path $PSScriptRoot 'step.ps1'
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
@@ -19,7 +19,7 @@ while ((Get-Date) -lt $end -and $n -lt $MaxShots) {
         $line = $hits[$hits.Count - 1].Line
         $seen = $hits.Count
         $n++
-        Start-Sleep -Milliseconds 350
+        Start-Sleep -Milliseconds $Delay
         & $step -Shot (Join-Path $Shots ("hit-{0:d2}a.png" -f $n)) | Out-Null
         "$n : $line"
     }

@@ -34,6 +34,12 @@ int hn_observe(HnState *s, uint64_t key, int32_t victim, int32_t type, int32_t a
     t->attacker = attacker;
     if (type < 0 || !valid_racer(victim) || !valid_racer(attacker) || attacker == victim) return 0;
     if (old_type == type && old_attacker == attacker) return 0;   // the same reaction, still running
+    return hn_push(s, victim, attacker, type, now_ms);
+}
+
+int hn_push(HnState *s, int32_t victim, int32_t attacker, int32_t type, uint64_t now_ms)
+{
+    if (!valid_racer(victim) || !valid_racer(attacker) || attacker == victim) return 0;
     HnHit *h = &s->ring[s->count % HN_RING];
     h->victim = victim;
     h->attacker = attacker;
