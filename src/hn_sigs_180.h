@@ -160,6 +160,32 @@ static const HnCodeWord hn_code_180[] = {
     {0x23b7ef4, 0x00000000},
     {0x23b7ef8, 0x00000000},
     {0x23b7efc, 0x00000000},
+    // item component onMessage: message hash at +4
+    {0xa7fbc4, 0xb9400668},
+    {0xa7fbc8, 0x528fce09},
+    {0xa7fbcc, 0x910263fc},
+    {0xa7fbd0, 0xf9424b5a},
+    {0xa7fbd4, 0x72a5c4c9},
+    {0xa7fbd8, 0x6b09011f},
+    // message: one int
+    {0x773010, 0xd503237f},
+    {0x773014, 0xd10203ff},
+    {0x773018, 0xa9067bfd},
+    {0x77301c, 0xa9074ff4},
+    // message: two ints
+    {0x774b40, 0xd503237f},
+    {0x774b44, 0xd102c3ff},
+    {0x774b48, 0xa9077bfd},
+    {0x774b4c, 0xa9085ff8},
+    // state machine: change state (sm, state)
+    {0x584ac0, 0xd503237f},
+    {0x584ac4, 0xd100c3ff},
+    {0x584ac8, 0xa9017bfd},
+    {0x584acc, 0xa9024ff4},
+    {0x584ad0, 0x910043fd},
+    {0x584ad4, 0x39413008},
+    {0x584ad8, 0x7100051f},
+    {0x584adc, 0x540011e0},
     // ui2d: translate store raises flags +0x58 bit 4 (matrix dirty)
     {0x2f99ac, 0x394161f0},
     {0x2f99b0, 0xbd0031e4},
@@ -182,6 +208,7 @@ static const HnCodeWord hn_code_180[] = {
 
 static const HnSlot hn_slots_180[] = {
     {0x362fc20, 0x1dede0},   // kart update
+    {0x35aa038, 0xa7fb80},   // kart item component onMessage
     {0x36151f0, 0x3689b0},   // UIControlRaceItemHit calc
     {0x3615138, 0x4f7d90},   // UIControlRaceItemDamaged calc
     {0x3615240, 0x4f6fc0},   // Hit: panel player index

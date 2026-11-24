@@ -32,11 +32,16 @@ CODE = [
     (0x4e9e60, 4, "panel player -> racer index"),
     (0x23b6230, 6, "balloon battle rule calc"),
     (0x23b7ef0, 4, "coin battle rule calc"),
+    (0xa7fbc4, 6, "item component onMessage: message hash at +4"),
+    (0x773010, 4, "message: one int"),
+    (0x774b40, 4, "message: two ints"),
+    (0x584ac0, 8, "state machine: change state (sm, state)"),
     (0x2f99ac, 4, "ui2d: translate store raises flags +0x58 bit 4 (matrix dirty)"),
     (0x3ea8c0, 12, "game text box: set text (len -1 = to the NUL), buffer +0x200, capacity +0x1f8"),
 ]
 SLOTS = [
     (0x362fc20, 0x1dede0, "kart update"),
+    (0x35aa038, 0xa7fb80, "kart item component onMessage"),
     (0x36151f0, 0x3689b0, "UIControlRaceItemHit calc"),
     (0x3615138, 0x4f7d90, "UIControlRaceItemDamaged calc"),
     (0x36151a8 + 0x98, 0x4f6fc0, "Hit: panel player index"),

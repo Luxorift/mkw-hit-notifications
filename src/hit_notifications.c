@@ -56,7 +56,7 @@ enum {
     CTRL_LAYOUT = 0x48, LAYOUT_PART = 8, PART_ACTIVE = 0x4c, CTRL_PANEL_PLAYER_SLOT = 0x98,
     HIT_VICTIM = 0x278, HIT_PENDING = 0x27c, HIT_ATTACKER = 0x280,
     DMG_ATTACKER = 0x280, DMG_PENDING = 0x284, DMG_VICTIM = 0x288,
-    FN_PANEL_RACER = 0x4e9e60, FN_SET_TEXT = 0x3ea8c0,
+    FN_PANEL_RACER = 0x4e9e60, FN_SET_TEXT = 0x3ea8c0, FN_STATE_CHANGE = 0x584ac0,
 };
 
 // ---- development only (MKW_HIT_NOTIFICATIONS_DEMO=1): a made-up hit every few seconds, alternating "¡TOMA!" and
@@ -76,6 +76,83 @@ static void demo_tick(uint64_t now)
     unlock();
 }
 
+// ---- item effects that are not hits: messages to each racer's item component (onMessage main+0xa7fb80)
+//   0x0695388f (i)        at the race start: this component belongs to racer i
+//   0x84e1afa3 (u)        to every racer: racer u used a lightning; the struck karts then start reaction 6 without an
+//                         attacker, and u is never among them
+//   0xcea3d908 (n, t)     to the user, right before 0x9e81adb6 (16, Boo): its Boo goes for racer t (-1: nobody to rob);
+//                         racer t then receives 0x952e092b
+//   0x9e81adb6 (type)     to the user: it used an item of that type (game::ItemObjType: 6 Thunder, 16 Teresa ...)
+enum { MSG_RACER = 0x0695388f, MSG_THUNDER = 0x84e1afa3, MSG_BOO_TARGET = 0xcea3d908, MSG_ITEM_USED = 0x9e81adb6 };
+#define ITEM_TERESA 16
+static struct { uint64_t comp; int32_t racer; int32_t boo_target; } comps[32];
+static atomic_int thunder_user = -1;
+static atomic_ullong thunder_ms;
+static int research;
+
+static int msg_ints(MkwCpu *c, uint64_t msg, int n, int32_t *out)
+{
+    uint64_t saved[8];
+    memcpy(saved, c->x, sizeof saved);
+    out[0] = out[1] = -1;
+    int ok = n == 1 ? (int)(api->call(c, main_base + 0x773010, 2, msg, (uint64_t)(uintptr_t)&out[0]) & 1)
+                    : (int)(api->call(c, main_base + 0x774b40, 3, msg, (uint64_t)(uintptr_t)&out[0], (uint64_t)(uintptr_t)&out[1]) & 1);
+    memcpy(c->x, saved, sizeof saved);
+    return ok;
+}
+
+static int comp_slot(uint64_t comp)
+{
+    for (int i = 0; i < 32; ++i) if (comps[i].comp == comp) return i;
+    return -1;
+}
+
+static void item_msg(MkwCpu *c)
+{
+    uint64_t self = c->x[0], msg = c->x[1];
+    if (readable(msg) && !(msg & 3)) {
+        uint32_t hash = (uint32_t)rd32(msg + 4);
+        int32_t v[2];
+        if (hash == MSG_RACER && msg_ints(c, msg, 1, v) && v[0] >= 0 && v[0] < 32) {
+            comps[v[0]].comp = self;
+            comps[v[0]].racer = v[0];
+            comps[v[0]].boo_target = -1;
+        } else if (hash == MSG_THUNDER && msg_ints(c, msg, 1, v) && v[0] >= 0 && v[0] < HN_MAX_RACERS) {
+            if (atomic_exchange(&thunder_user, v[0]) != v[0] || GetTickCount64() - atomic_load(&thunder_ms) > 1000)
+                if (verbose) api->log("item: racer %d used a lightning", v[0]);
+            atomic_store(&thunder_ms, GetTickCount64());
+        } else if (hash == MSG_BOO_TARGET && msg_ints(c, msg, 2, v)) {
+            int k = comp_slot(self);
+            if (k >= 0) comps[k].boo_target = v[1];
+        } else if (hash == MSG_ITEM_USED && msg_ints(c, msg, 1, v)) {
+            int k = comp_slot(self);
+            if (k >= 0 && v[0] == ITEM_TERESA) {
+                int32_t t = comps[k].boo_target;
+                comps[k].boo_target = -1;
+                if (verbose) api->log("item: racer %d used a Boo on racer %d", comps[k].racer, t);
+                if (t >= 0 && t != comps[k].racer) {
+                    lock();
+                    hn_push(&hits, t, comps[k].racer, 100 + ITEM_TERESA, GetTickCount64());
+                    unlock();
+                }
+            }
+        }
+    }
+    if (research && readable(msg) && !(msg & 3)) {
+        uint32_t hash = (uint32_t)rd32(msg + 4);
+        int32_t one = -7, two[2] = {-7, -7};
+        uint64_t saved[8];
+        memcpy(saved, c->x, sizeof saved);
+        int ok1 = (int)(api->call(c, main_base + 0x773010, 2, msg, (uint64_t)(uintptr_t)&one) & 1);
+        memcpy(c->x, saved, sizeof saved);
+        int ok2 = (int)(api->call(c, main_base + 0x774b40, 3, msg, (uint64_t)(uintptr_t)&two[0], (uint64_t)(uintptr_t)&two[1]) & 1);
+        memcpy(c->x, saved, sizeof saved);
+        api->log("research item msg %08x self=%llx kart=%llx one=%d:%d two=%d:%d,%d", hash, (unsigned long long)self,
+                 (unsigned long long)ptr_at(self + 0x38), ok1, one, ok2, two[0], two[1]);
+    }
+    api->call_original(c);
+}
+
 // ---- hit detection: after each kart update
 static void kart_update(MkwCpu *c)
 {
@@ -92,10 +169,27 @@ static void kart_update(MkwCpu *c)
     int32_t type = rd32(reaction + REACTION_TYPE);
     int32_t attacker = rd32(reaction + REACTION_ATTACKER);
     uint64_t now = GetTickCount64();
+    // a lightning strike: reaction 6 without an attacker, within a few seconds of a lightning's use, never its user
+    if (type == 6 && attacker < 0 && now - atomic_load(&thunder_ms) < 3000) {
+        int32_t u = atomic_load(&thunder_user);
+        if (u >= 0 && u != victim) attacker = u;
+    }
     lock();
     int added = hn_observe(&hits, reaction, victim, type, attacker, now);
     unlock();
     if (added && verbose) api->log("hit: racer %d hit by racer %d (reaction %d)", victim, attacker, type);
+    if (research) {   // every reaction start, with or without an attacker, and each kart's address once
+        static uint64_t seen[64]; static int32_t last_type[64];
+        int k;
+        for (k = 0; k < 64 && seen[k] && seen[k] != reaction; ++k) {}
+        if (k < 64) {
+            if (!seen[k]) { seen[k] = reaction; last_type[k] = -1;
+                api->log("research kart racer %d kart=%llx updater=%llx", victim, (unsigned long long)kart, (unsigned long long)updater); }
+            if (type != last_type[k] && type >= 0)
+                api->log("research reaction racer %d type %d sub %d attacker %d", victim, type, rd32(reaction + 0x24), attacker);
+            last_type[k] = type;
+        }
+    }
     if (demo && victim == demo_me) demo_tick(now);
 }
 
@@ -584,10 +678,18 @@ static void panel_layout(Panel *p)
 
 // The pending notice the game itself would set: Hit shows +0x278 and checks +0x280 against the panel's racer,
 // Damaged shows +0x280 and checks +0x288.
-static void set_pending(uint64_t ctrl, int toma, int32_t shown, int32_t checked)
+static void set_pending(MkwCpu *c, uint64_t ctrl, int toma, int32_t shown, int32_t checked)
 {
-    // Closed waits 30 frames before it opens again; both halves of the pair must open together
+    // An open control keeps its racer (the Damaged one ignores a new one until it closes): it goes back to Closed
+    // first, through the game's own state change, so both halves open together with the new racers. Closed waits
+    // 30 frames before it opens again: skipped.
     uint64_t sm = ctrl + (toma ? 0x228 : 0x230);
+    if (rd32(sm + 8) != 1) {
+        uint64_t saved[8];
+        memcpy(saved, c->x, sizeof saved);
+        api->call(c, main_base + FN_STATE_CHANGE, 2, sm, (uint64_t)1);
+        memcpy(c->x, saved, sizeof saved);
+    }
     if (rd32(sm + 8) == 1 && rd32(sm + 12) < 30) wr32(sm + 12, 30);
     if (toma) {
         wr32(ctrl + HIT_VICTIM, shown);
@@ -620,7 +722,7 @@ static void notice_update(MkwCpu *c, int toma)
         int got = hn_take(&hits, &p->cursor[toma], toma, me, now, &hit);
         unlock();
         if (got) {
-            set_pending(ctrl, toma, toma ? hit.victim : hit.attacker, me);
+            set_pending(c, ctrl, toma, toma ? hit.victim : hit.attacker, me);
             if (verbose) api->log("notice: %s racer %d -> racer %d (panel %d)", toma ? "TOMA" : "AY", hit.attacker,
                                   hit.victim, p->player);
         }
@@ -650,7 +752,7 @@ static void notice_update(MkwCpu *c, int toma)
                                   in_battle(now) ? " from the battle" : "");
         }
     } else if (!pending && p->secondary == toma) {
-        set_pending(ctrl, toma, p->secondary_racer, p->secondary_racer);
+        set_pending(c, ctrl, toma, p->secondary_racer, p->secondary_racer);
         p->shown[toma] = p->secondary_racer;
         p->secondary = -1;
     }
@@ -771,6 +873,8 @@ static void loaded(void *user)
             return;
         }
     }
+    if (!api->override_address(main_base + 0xa7fb80, item_msg))
+        api->log("hit-notifications: item messages unavailable (lightning and Boo not attributed)");
     api->log("hit-notifications %s: active for Mario Kart World %s (mkw-recomp %s)", HN_VERSION, api->game_version,
              api->port_version);
 }
@@ -790,6 +894,8 @@ MKW_PLUGIN_EXPORT int mkw_plugin_init(const MkwPluginApi *runtime, uint32_t vers
     // MKW_HIT_NOTIFICATIONS_LOG=1 in the environment: one log line per hit and per notice shown.
     const char *v = getenv("MKW_HIT_NOTIFICATIONS_LOG");
     verbose = v ? atoi(v) : 0;
+    const char *rs = getenv("MKW_HIT_NOTIFICATIONS_RESEARCH");
+    research = rs && *rs == '1';
     const char *d = getenv("MKW_HIT_NOTIFICATIONS_DEMO");
     demo = d && *d == '1';
     const char *st = getenv("MKW_HIT_NOTIFICATIONS_STYLE");
