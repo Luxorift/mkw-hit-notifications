@@ -56,7 +56,8 @@ enum {
     CTRL_LAYOUT = 0x48, LAYOUT_PART = 8, PART_ACTIVE = 0x4c, CTRL_PANEL_PLAYER_SLOT = 0x98,
     HIT_VICTIM = 0x278, HIT_PENDING = 0x27c, HIT_ATTACKER = 0x280,
     DMG_ATTACKER = 0x280, DMG_PENDING = 0x284, DMG_VICTIM = 0x288,
-    FN_PANEL_RACER = 0x4e9e60, FN_SET_TEXT = 0x3ea8c0, FN_STATE_CHANGE = 0x584ac0,
+    FN_PANEL_RACER = 0x4e9e60, FN_SET_TEXT = 0x3ea8c0, FN_STATE_CHANGE = 0x584ac0, FN_RACER_LIST_HANDLE = 0x8974a0, FN_RACER_LIST = 0xc75dc0,
+    FN_RACER_TEAM = 0x8f8b10,
 };
 
 // ---- development only (MKW_HIT_NOTIFICATIONS_DEMO=1): a made-up hit every few seconds, alternating "¡TOMA!" and
@@ -83,8 +84,18 @@ static void demo_tick(uint64_t now)
 //   0xcea3d908 (n, t)     to the user, right before 0x9e81adb6 (16, Boo): its Boo goes for racer t (-1: nobody to rob);
 //                         racer t then receives 0x952e092b
 //   0x9e81adb6 (type)     to the user: it used an item of that type (game::ItemObjType: 6 Thunder, 16 Teresa ...)
+//   The Blooper's ink is not a reaction and no message names its victims: its user is known, its victims are not, so
+//   it shows no notice (docs/fase-c.md).
 enum { MSG_RACER = 0x0695388f, MSG_THUNDER = 0x84e1afa3, MSG_BOO_TARGET = 0xcea3d908, MSG_ITEM_USED = 0x9e81adb6 };
 #define ITEM_TERESA 16
+#define ITEM_GESSO 25
+#define ITEM_KAMECK 22
+static const char *const item_names[26] = {"none", "banana", "green shell", "red shell", "mushroom", "star",
+    "lightning", "golden mushroom", "bob-omb", "spiny shell", "bullet bill", "coin shell", "feather", "fire flower",
+    "coin", "super horn", "boo", "boomerang", "ice flower", "food", "mega mushroom", "crystal ball", "kamek",
+    "coin box", "hammer", "blooper"};
+static struct { int32_t item; uint64_t ms; } last_item[HN_MAX_RACERS];   // research: each racer's last item used
+static struct { int32_t user; uint64_t ms; } gesso[2];                   // the two latest Blooper uses
 static struct { uint64_t comp; int32_t racer; int32_t boo_target; } comps[32];
 static atomic_int thunder_user = -1;
 static atomic_ullong thunder_ms;
@@ -126,6 +137,18 @@ static void item_msg(MkwCpu *c)
             if (k >= 0) comps[k].boo_target = v[1];
         } else if (hash == MSG_ITEM_USED && msg_ints(c, msg, 1, v)) {
             int k = comp_slot(self);
+            if (k >= 0 && v[0] >= 0 && v[0] < 26 && comps[k].racer >= 0 && comps[k].racer < HN_MAX_RACERS) {
+                last_item[comps[k].racer].item = v[0];
+                last_item[comps[k].racer].ms = GetTickCount64();
+                if (verbose && v[0] != ITEM_TERESA) api->log("item: racer %d used %s", comps[k].racer, item_names[v[0]]);
+                if (v[0] == ITEM_GESSO) {
+                    lock();
+                    gesso[1] = gesso[0];
+                    gesso[0].user = comps[k].racer;
+                    gesso[0].ms = GetTickCount64();
+                    unlock();
+                }
+            }
             if (k >= 0 && v[0] == ITEM_TERESA) {
                 int32_t t = comps[k].boo_target;
                 comps[k].boo_target = -1;
@@ -177,7 +200,12 @@ static void kart_update(MkwCpu *c)
     lock();
     int added = hn_observe(&hits, reaction, victim, type, attacker, now);
     unlock();
-    if (added && verbose) api->log("hit: racer %d hit by racer %d (reaction %d)", victim, attacker, type);
+    if (added && verbose) {
+        int li = attacker >= 0 && attacker < HN_MAX_RACERS ? last_item[attacker].item : 0;
+        uint64_t age = attacker >= 0 && attacker < HN_MAX_RACERS && last_item[attacker].ms ? now - last_item[attacker].ms : 0;
+        api->log("hit: racer %d hit by racer %d (reaction %d; its last item: %s, %.1f s ago)", victim, attacker, type,
+                 li >= 0 && li < 26 ? item_names[li] : "?", age / 1000.0);
+    }
     if (research) {   // every reaction start, with or without an attacker, and each kart's address once
         static uint64_t seen[64]; static int32_t last_type[64];
         int k;
@@ -704,6 +732,24 @@ static void set_pending(MkwCpu *c, uint64_t ctrl, int toma, int32_t shown, int32
     }
 }
 
+// Teams (what the game's battle notices check, main+0x23b692c): a control's racer list (0x8974a0, 0xc75dc0), entries
+// of 0xd8 bytes; 0x8f8b10 gives an entry's team, 0 outside team play.
+static int32_t racer_team(MkwCpu *c, uint64_t ctrl, int32_t racer)
+{
+    if (racer < 0) return -1;
+    uint64_t saved[8];
+    memcpy(saved, c->x, sizeof saved);
+    int32_t handle = (int32_t)api->call(c, main_base + FN_RACER_LIST_HANDLE, 1, ctrl);
+    uint64_t list = api->call(c, main_base + FN_RACER_LIST, 1, (uint64_t)(uintptr_t)&handle);
+    int32_t team = -1;
+    if (readable(list) && !(list & 7) && racer < rd32(list + 8)) {
+        uint64_t entry = rd64(list + 0x10) + (uint64_t)racer * 0xd8;
+        if (readable(entry)) team = (int32_t)api->call(c, main_base + FN_RACER_TEAM, 1, entry);
+    }
+    memcpy(c->x, saved, sizeof saved);
+    return team;
+}
+
 static void notice_update(MkwCpu *c, int toma)
 {
     uint64_t ctrl = c->x[0];
@@ -721,6 +767,13 @@ static void notice_update(MkwCpu *c, int toma)
         lock();
         int got = hn_take(&hits, &p->cursor[toma], toma, me, now, &hit);
         unlock();
+        if (got) {
+            int32_t ta = racer_team(c, ctrl, hit.attacker), tv = racer_team(c, ctrl, hit.victim);
+            if (ta > 0 && ta == tv) {   // team play: no notice between team mates, as in a battle
+                if (verbose) api->log("notice: skipped, racers %d and %d are team mates (team %d)", hit.attacker, hit.victim, ta);
+                got = 0;
+            }
+        }
         if (got) {
             set_pending(c, ctrl, toma, toma ? hit.victim : hit.attacker, me);
             if (verbose) api->log("notice: %s racer %d -> racer %d (panel %d)", toma ? "TOMA" : "AY", hit.attacker,
