@@ -80,7 +80,9 @@ Detalle técnico: `docs/viabilidad.md`, `docs/fase-a.md`, `docs/fase-c.md`. No r
 
 ## Publicado: 1.0.0 (2026-11-25)
 
-- GameBanana: https://gamebanana.com/mods/745421 (UI Edits, público). Descarga verificada: SHA-256 idéntico al ZIP.
+- GameBanana: https://gamebanana.com/mods/745421 («Hit Notifications Everywhere (MKW Recomp)», UI Edits, público).
+  Créditos como el mod anterior (Luxorift, Nintendo, Adrià / MKW Recomp, Claude Code), tags y DevNotes.
+- GitHub: https://github.com/Luxorift/mkw-hit-notifications (público; release v1.0.0 con el ZIP). Descarga verificada: SHA-256 idéntico al ZIP.
 - `main` = etiqueta `v1.0.0` = `a6f5ba2`. ZIP: `dist\hit-notifications-everywhere-1.0.0-world-1.8.0-win-x64.zip`.
 - Ficha, portada y galería: `dist\gamebanana\`. GameBanana rechaza el texto literal «STYLE=» en la descripción.
 - Declaración de IA en GameBanana: código Major, textos Major, diseño Moderate, arte Minor, audio N/A.
