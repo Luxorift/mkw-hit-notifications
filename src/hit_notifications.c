@@ -154,6 +154,18 @@ static void item_msg(MkwCpu *c)
             }
         }
     }
+    if (verbose > 1 && readable(msg) && !(msg & 3) && (uint32_t)rd32(msg + 4) == 0x7e13e519) {   // research: ink message
+        int k = comp_slot(self);
+        char line[700]; size_t len = (size_t)snprintf(line, sizeof line, "ink msg to racer %d:", k >= 0 ? comps[k].racer : -1);
+        for (int o = 0; o < 0x60; o += 8) {
+            uint64_t v = rd64(msg + o);
+            int who = -1;
+            for (int j = 0; j < 32; ++j) if (comps[j].comp && comps[j].comp == v) who = comps[j].racer;
+            len += (size_t)snprintf(line + len, sizeof line - len, " %llx%s", (unsigned long long)v, who >= 0 ? "*" : "");
+            if (who >= 0) len += (size_t)snprintf(line + len, sizeof line - len, "(racer %d)", who);
+        }
+        api->log("%s", line);
+    }
     if (research && readable(msg) && !(msg & 3)) {
         uint32_t hash = (uint32_t)rd32(msg + 4);
         int32_t one = -7, two[2] = {-7, -7};
@@ -172,8 +184,8 @@ static void item_msg(MkwCpu *c)
 // ---- the Blooper actor (calc main+0x209f040, vtable slot main+0x35a4a50): owner kart by handle (+0x50 base, +0x58 id,
 // base+0x88 id check, base+0x80 kart), owner racer [[[kart+0x248]+0xc8]+0x3c]; state +0x520 (1 flying, 2 inking);
 // main+0x20a0270 marks its targets at +0x598 (one byte per racer, the owner excluded) when it starts inking.
-#define GESSO_ACTORS 8
-typedef struct { uint64_t actor; int32_t owner; int marked; uint8_t targets[HN_MAX_RACERS]; uint64_t seen_ms; } GessoActor;
+#define GESSO_ACTORS 32
+typedef struct { uint64_t actor; int32_t owner; int marked; uint8_t targets[HN_MAX_RACERS]; uint64_t seen_ms, mark_ms; int32_t state, timer; } GessoActor;
 static GessoActor gesso_actors[GESSO_ACTORS];
 
 static int32_t gesso_owner(uint64_t actor)
@@ -210,7 +222,10 @@ static void gesso_calc(MkwCpu *c)
         for (int r = 0; r < HN_MAX_RACERS && r < 26; ++r) n += rd8(actor + 0x598 + r) == 1;
         api->log("item: racer %d's Blooper marked %d racers", g->owner, n);
     }
+    if (marked && !g->marked) g->mark_ms = now;
     g->marked = marked;
+    g->state = rd32(actor + 0x520);
+    g->timer = rd32(actor + 0x528);
     if (marked)
         for (int r = 0; r < HN_MAX_RACERS; ++r) g->targets[r] = r < 26 && rd8(actor + 0x598 + r) == 1;
     g->seen_ms = now;
@@ -271,7 +286,9 @@ static void kart_update(MkwCpu *c)
     uint64_t action = ptr_at(holder + VM_ACTION);
     if (action && victim >= 0 && victim < HN_MAX_RACERS) {
         static int32_t ink_prev[HN_MAX_RACERS];
+        static uint64_t ink_clear_ms[HN_MAX_RACERS];   // when this kart's ink last went back to 0
         int32_t ink = rd32(action + ACTION_INK);
+        if (ink <= 0 && ink_prev[victim] > 0) ink_clear_ms[victim] = now;
         if (ink > 0 && ink_prev[victim] <= 0) {
             int32_t user = -1, owners = 0;
             lock();
@@ -279,7 +296,14 @@ static void kart_update(MkwCpu *c)
                 const GessoActor *g = &gesso_actors[k];
                 if (!g->actor || now - g->seen_ms > 1000 || !g->marked || g->owner < 0 || g->owner == victim) continue;
                 if (!g->targets[victim]) continue;
+                // a Blooper that marked this kart during an earlier ink (or before it) already had its effect: only
+                // the ones that marked it while it was clean can have started this ink
+                if (g->mark_ms <= ink_clear_ms[victim]) continue;
                 if (g->owner != user) { user = g->owner; ++owners; }
+                if (verbose > 1)
+                    api->log("ink candidate: actor %llx owner %d state %d timer %d seen %llu ms ago, marked %llu ms ago",
+                             (unsigned long long)g->actor, g->owner, g->state, g->timer,
+                             (unsigned long long)(now - g->seen_ms), (unsigned long long)(now - g->mark_ms));
             }
             if (owners != 1) user = -1;   // no Blooper marked this racer, or two did: nobody is named
             if (user >= 0) hn_push(&hits, victim, user, HN_TYPE_VICTIM_ONLY + ITEM_GESSO, now);

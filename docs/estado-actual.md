@@ -46,13 +46,20 @@ Detalle técnico: `docs/viabilidad.md`, `docs/fase-a.md`, `docs/fase-c.md`. No r
 - Plátano triple y caparazón verde triple: correctos.
 - Calamar: sin aviso; causa en «Errores conocidos».
 
+## Sesión manual 3 (runs/manual3.log)
+
+- Calamar: tinta recibida varias veces, ningún aviso. Causa en «Errores conocidos».
+
 ## Errores conocidos
 
-- Calamar (corregido, sin validar en juego): la ventana temporal fallaba porque los bots usan varios calamares a la vez
-  (manual2: 3 usos en el mismo instante, 13 karts entintados, `by racer -1`). Ahora la atribución es directa: el
-  actor del calamar (calc `0x209f040`) marca sus objetivos en `+0x598` (el dueño excluido) al empezar a entintar;
-  dueño = `[[[kart+0x248]+0xc8]+0x3c]` del kart de su handle (`+0x50/+0x58`). Un kart entintado se atribuye solo si
-  exactamente un dueño lo marcó. Solo «¡AY!» (tipo `HN_TYPE_VICTIM_ONLY`); sin «¡TOMA!».
+- Calamar: BLOQUEADO, sin aviso. Cadena verificada (manual3, ink2/3/5): uso detectado (166 usos), dueño del actor
+  correcto, marcado de objetivos correcto (`+0x598`), tinta aplicada detectada (`VehicleMoveAction+0x1ac`), HUD y
+  filtros correctos. Fallo: atribución. Cada calamar marca a casi todos los corredores (no solo a los que entinta) y
+  en cada subida de tinta había 2-14 calamares activos que marcaron a la víctima, incluso contando solo los marcados
+  desde que la víctima quedó limpia (65 subidas, 0 atribuibles). El retraso marca → tinta varía de 31 a 1375 ms, así
+  que el tiempo no discrimina. No se halló un registro del juego que una tinta concreta con su calamar (sin mensaje
+  `0x7e13e519` en las subidas). Con objetos normales no salió ningún calamar en 10 min. Regla vigente: solo «¡AY!» si
+  un único calamar marcó a la víctima desde su última limpieza; en la práctica, nunca.
 - Kamek: `0xda5dd553` no nombra víctimas de forma fiable: sin aviso.
 - Captura vacía ocasional en series automáticas: solo del arnés.
 
@@ -62,6 +69,5 @@ Detalle técnico: `docs/viabilidad.md`, `docs/fase-a.md`, `docs/fase-c.md`. No r
 | --- | --- |
 | Confirmado con aviso real del jugador | caparazones verde, rojo y azul; plátano (rival); Bob-omb; flor de fuego; bumerán; martillo; superclaxon; rayo; estrella; Boo; plátano y caparazón verde triples |
 | Confirmado entre bots (sin aviso del jugador) | Bill Bala, megachampiñón, flor de hielo (reacción 4), caparazón dorado, champiñón dorado |
-| Pendiente de validar | calamar (atribución directa, solo «¡AY!») |
-| Sin aviso por diseño | plátano propio o sin dueño, Boo sin robo, Kamek, daños de enemigos u obstáculos de Kamek |
+| Sin aviso por diseño | calamar (no atribuible: varios calamares marcan a cada víctima), plátano propio o sin dueño, Boo sin robo, Kamek, daños de enemigos u obstáculos de Kamek |
 
