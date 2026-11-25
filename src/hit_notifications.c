@@ -914,7 +914,8 @@ static void notice_update(MkwCpu *c, int toma)
     if (!part || rd8(part + PART_ACTIVE) != 1) return;
     Panel *p = panel_for(c, ctrl, toma);
     // a HUD built again at the same address (another race, another mode): its panes are new, so the panel is too
-    if (p->ready && p->part[toma] && p->part[toma] != ptr_at(ptr_at(ctrl + CTRL_ROOT_WRAPPER) + WRAPPER_PANE)) {
+    uint64_t root_now = ptr_at(ptr_at(ctrl + CTRL_ROOT_WRAPPER) + WRAPPER_PANE);
+    if (p->ready && p->part[toma] && root_now && p->part[toma] != root_now) {
         if (verbose) api->log("hit-notifications: panel %d has a new HUD", p->player);
         p->ready = 0;
     }
