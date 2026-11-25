@@ -1,0 +1,90 @@
+# Estado actual (2026-11-25) — camino a 1.0.0
+
+Rama `feat/fase-c-hibrido`; último commit: `git log -1`. `main`/`dev` = `4e4c4a3`. Versión del plugin: `1.0.0-rc.1`.
+Detalle técnico: `docs/viabilidad.md`, `docs/fase-a.md`, `docs/fase-c.md`. No repetir esas investigaciones.
+
+## Builds
+
+- Distribución (por defecto): `tools/build.ps1 [-Install]`. Sin modo demo, espejo de mandos, investigación ni calamar.
+  `MKW_HIT_NOTIFICATIONS_LOG=1` (máximo 1): una línea por golpe, aviso y efecto, y `perf:` cada minuto.
+- Desarrollo: `tools/build.ps1 -Dev` (`HN_DEV`): demo, espejo de mandos, investigación, registro de nivel 2.
+- Calamar experimental: `-DHN_EXPERIMENTAL_BLOOPER` (no incluido en ninguna build).
+
+## Instalación de pruebas
+
+- `D:\Proyectos\mkw-hit-notifications\testinstall` (copia aislada; MKW Recomp 0.1.18, juego 1.8.0).
+- Lanzador manual: `testinstall\Probar-Hit-Notifications.bat` (1080p, pantalla completa, hit-notifications y
+  selector-outfits, registro activo). Partida con volante inteligente, autoaceleración y objetos automáticos.
+- Logs de cada sesión en `runs\` (manual1-3, gp1, sv1, m1-all-items, sp2-split, ink2-5, rel1, mp2-teams, mp3, mp4,
+  mpb4, sp1-reg …).
+
+## Multijugador automatizado (un solo mando físico)
+
+- `MKW_VIRTUAL_PADS=N` + mod de pruebas `pad-mirror` (`tools/padmirror`, nunca se distribuye): los mandos 2-4 siguen
+  al 1; con LCLICK pulsado la tecla va solo al jugador 1, con RCLICK solo a los demás (`tools/harness/route.ps1`).
+- `tools/harness/mp-setup.ps1 -Mode 2|3 -Players 2|3|4`: menú multijugador → ayudas de cada jugador.
+  El jugador 1 ignora cambios de valor unos segundos tras abrir el menú (se espera 8 s). Comprobar siempre la captura
+  `assists-after.png`: si J1 sigue en No, repetir LCLICK + tecla con pausas de 1,5 s.
+- Rejilla de objetos: aparece tras confirmar reglas (y tras equipos). Secuencia ofensiva en `docs` de sesión: plátano,
+  triple plátano, verde, triple verde, rojo, triple rojo, Bob-omb, flor de fuego, bumerán, martillo, superclaxon.
+- `tools/harness/autorace.ps1 -Hold N`: mantiene A (Batalla no tiene autoaceleración).
+
+## Terminado (evidencia real)
+
+- Diseño híbrido atacante → víctima con panes nativos, alineado por matrices globales; animación escalonada.
+- Modos: VS, Grand Prix, Supervivencia; Batalla reutiliza sus avisos como par sin duplicar.
+- Coexistencia con Driver Outfit Selector (ambos plugins activos en GP y sesiones manuales).
+- Filtro de equipos (`0x8f8b10`): 2J por equipos (mp2-teams), 8 golpes entre compañeros sin aviso, golpes contra
+  rivales con aviso en el panel correcto.
+- Pantalla dividida con golpes reales y build de distribución:
+  - 3J (mp3): 14 avisos en los 3 paneles; el 4.º cuadrante (sin jugador) sin avisos.
+  - 4J (mp4): 16 avisos en los 4 paneles; golpes entre jugadores dan «¡TOMA!» y «¡AY!» simultáneos en sus paneles.
+  - Golpe repetido del mismo rival tras cerrar el aviso anterior: se muestra de nuevo (1→11 en 3J; 1→0 y 3→0 en 4J).
+  - Batalla 4J (mpb4): 14 pares nativos en los 4 paneles, 0 avisos del plugin (sin duplicados).
+- Correcciones de esta tanda:
+  - Flecha invisible en el 2.º panel: el reloj del fundido era compartido; ahora uno por panel (`73962bf`).
+  - Avisos espejados en los paneles derechos de 3J/4J (HUD con escala X negativa): colocación con signo de espejo,
+    par desespejado y situado bajo los objetos a la derecha (`e930032`).
+- Rendimiento (`perf:`): 1J VS 0,52 ms/s; 3J 0,50-0,75 ms/s; 4J 0,55-0,85 ms/s; Batalla 4J 0,50-0,75 ms/s
+  (≈0,5 µs por llamada). FPS en pantalla dividida 20-26 (30 objetivo) lo limita el juego/GPU, no el plugin.
+- 1J tras los cambios (sp1-reg): 5 avisos reales, mismo diseño y posición que antes.
+- Batalla: la autoaceleración no existe en Batalla (el juego la bloquea); volante y objetos automáticos sí.
+- Sin cierres en ninguna sesión.
+
+## Candidato 1.0.0-rc.2 (funcionalidades congeladas)
+
+- ZIP: `dist\hit-notifications-everywhere-1.0.0-rc.2-world-1.8.0-win-x64.zip` (`tools/package.ps1 -Version ...`):
+  `hit-notifications/` con `plugin/hit-notifications.dll`, `README.txt` (EN), `LEEME.txt` (ES), `CHANGELOG.txt`,
+  `MKW-Recomp-LICENSE.txt`. Sin herramientas, pad-mirror, logs, partidas ni recursos del juego. La DLL no contiene
+  cadenas de depuración (los registros de nivel 2 solo existen con `HN_DEV`).
+- Instalación limpia del ZIP en `testinstall`: 2J (rc2-2p) y 3J (rc2-3p) con golpes reales, versión rc.2 activa.
+- Auditoría:
+  - HUD reconstruido en la misma dirección (otra carrera/modo): el panel se reinicia y vuelve a buscar sus panes
+    (`84515ff`, `012289c`). Antes: punteros a panes del HUD anterior.
+  - Juego con código distinto (`-DHN_TEST_OTHER_BUILD`, runs\badsig): «code differs», ningún hook, aviso en pantalla,
+    juego sigue sin cierre. Versión distinta de 1.8.0: el plugin no arranca (mensaje del gestor).
+  - Hooks: 5 obligatorios (si falla uno, se detiene y avisa) + mensajes de objetos opcional. Lecturas guardadas por
+    `readable`/alineación; estado compartido bajo spinlock; fundido y temporizadores por panel.
+- A/B de rendimiento (GP 1J, mismo arranque y circuito; runs\ab-on, ab-off): carrera 30,0 / 30,0 / 29,9 / 29,9 fps con
+  el mod y 30,0 / 30,0 / 29,9 / 29,9 sin él; 1 % bajo 28,6 / 28,4 / 26,8 frente a 29,0 / 28,4 / 27,8 (ruido de
+  carga). Trabajo del plugin 0,49-0,63 ms por segundo.
+- Evidencias: `dist\evidencias-1.0.0-rc.2\` (1J GP «¡TOMA!»/«¡AY!», 2J, 3J, 4J, Batalla 4J).
+
+## Pendiente (aprobación del usuario)
+
+- `dev` → `main` y etiqueta `v1.0.0`. Publicación en GameBanana.
+
+## Futura actualización
+
+- Calamar: varios calamares marcan a cada víctima (2-14 candidatos en 70 subidas de tinta); sin registro del juego
+  que una tinta con su calamar. Código conservado bajo `HN_EXPERIMENTAL_BLOOPER`; logs `runs\manual3`, `ink2/3/5`.
+- Kamek: `0xda5dd553` no nombra víctimas de forma fiable.
+
+## Objetos (pruebas manuales + logs)
+
+| Estado | Objetos | Evidencia |
+| --- | --- | --- |
+| Confirmado con el jugador | caparazones verde, rojo y azul; plátano (rival); Bob-omb; flor de fuego; bumerán; martillo; superclaxon; rayo; estrella; Boo; plátano y caparazón verde triples | manual1-2, gp1, sv1, m1, mp3, mp4 |
+| Confirmado entre bots | Bill Bala, megachampiñón, flor de hielo, caparazón dorado, champiñón dorado | m1, manual1 |
+| Sin aviso por diseño | plátano propio o sin dueño, Boo sin robo (champiñón) | manual1-2 (`without notice`) |
+| Futura actualización | calamar, Kamek | — |
