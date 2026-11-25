@@ -29,6 +29,12 @@
 static const MkwPluginApi *api;
 static uint64_t main_base;
 static int verbose;
+// development logs (level 2 and above) exist only in the HN_DEV build
+#ifdef HN_DEV
+#define DEV_LOG(n) (verbose > (n))
+#else
+#define DEV_LOG(n) 0
+#endif
 
 // ---- guest memory helpers
 static int readable(uint64_t a) { return a > 0x10000 && a < 0x0001000000000000ull; }
@@ -154,7 +160,7 @@ static void item_msg(MkwCpu *c)
             }
         }
     }
-    if (verbose > 1 && readable(msg) && !(msg & 3) && (uint32_t)rd32(msg + 4) == 0x7e13e519) {   // research: ink message
+    if (DEV_LOG(1) && readable(msg) && !(msg & 3) && (uint32_t)rd32(msg + 4) == 0x7e13e519) {   // research: ink message
         int k = comp_slot(self);
         char line[700]; size_t len = (size_t)snprintf(line, sizeof line, "ink msg to racer %d:", k >= 0 ? comps[k].racer : -1);
         for (int o = 0; o < 0x60; o += 8) {
@@ -336,7 +342,7 @@ static void kart_work(uint64_t updater)
                 // the ones that marked it while it was clean can have started this ink
                 if (g->mark_ms <= ink_clear_ms[victim]) continue;
                 if (g->owner != user) { user = g->owner; ++owners; }
-                if (verbose > 1)
+                if (DEV_LOG(1))
                     api->log("ink candidate: actor %llx owner %d state %d timer %d seen %llu ms ago, marked %llu ms ago",
                              (unsigned long long)g->actor, g->owner, g->state, g->timer,
                              (unsigned long long)(now - g->seen_ms), (unsigned long long)(now - g->mark_ms));
@@ -592,12 +598,12 @@ static void panel_init(Panel *p)
     p->root_h = pane_f(root, PANE_SIZE + 4);
     p->ready = 1;
     api->log("hit-notifications: panel %d hybrid ready (HUD %.0fx%.0f)", p->player, p->root_w, p->root_h);
-    if (verbose > 1) {
+    if (DEV_LOG(1)) {
         uint64_t w = ptr_at(p->ctrl[1] + 0x1c0), tbl = ptr_at(w + 0x10), fn = ptr_at(tbl + 0x478);
         api->log("settext: wrapper=%llx table=main+%llx fn=main+%llx", (unsigned long long)w,
                  (unsigned long long)(tbl - main_base), (unsigned long long)(fn - main_base));
     }
-    if (verbose > 1)
+    if (DEV_LOG(1))
         api->log("panes: hit=%llx hit_msg=%llx dmg=%llx dmg_msg_text=%llx", (unsigned long long)hit,
                  (unsigned long long)p->hit_msg, (unsigned long long)dmg, (unsigned long long)pane_find(dmg, "T_Msg_00", 0));
 }
@@ -828,7 +834,7 @@ static void panel_layout(Panel *p)
         }
     }
     panel_fade(p, t, toma);
-    if (verbose > 1) {
+    if (DEV_LOG(1)) {
         static int n;
         if (++n % 30 == 0)
         {
@@ -992,7 +998,7 @@ static void notice_update(MkwCpu *c, int toma)
         if (toma && rd32(ctrl + 0x230) == 0) wr32(ctrl + 0x234, f);
         if (!toma && rd32(ctrl + 0x238) == 0) wr32(ctrl + 0x23c, f / 2);
     }
-    if (verbose > 2 && p->mode == MODE_TOMA && !toma) {   // research: the Damaged half of a ¡TOMA!
+    if (DEV_LOG(2) && p->mode == MODE_TOMA && !toma) {   // research: the Damaged half of a ¡TOMA!
         static int n; static int32_t last_state = -9;
         int32_t st = rd32(ctrl + 0x238);
         if (st != last_state || (++n % 20) == 0)
@@ -1057,6 +1063,9 @@ static int verify(void)
             return 0;
         }
         memcpy(&w, mkw_guest_ptr(main_base + hn_code_180[i].offset), 4);
+#ifdef HN_TEST_OTHER_BUILD   // test only: behave as on a game build whose code differs
+        w ^= 1;
+#endif
         if (w != hn_code_180[i].word) {
             api->log("hit-notifications: code differs at main+%x (%08x, expected %08x)", hn_code_180[i].offset, w,
                      hn_code_180[i].word);
