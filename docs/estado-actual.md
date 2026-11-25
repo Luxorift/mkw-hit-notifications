@@ -78,21 +78,21 @@ Detalle técnico: `docs/viabilidad.md`, `docs/fase-a.md`, `docs/fase-c.md`. No r
   real con la DLL del ZIP rc.3 (rc3-1p, 6 avisos).
 - ZIP: `dist\hit-notifications-everywhere-1.0.0-rc.3-world-1.8.0-win-x64.zip` (SHA-256 en `dist\SHA256SUMS.txt`).
 
-## Pendiente (aprobación del usuario)
+## Publicado: 1.0.0 (2026-11-25)
 
-- `dev` → `main` y etiqueta `v1.0.0`. Publicación en GameBanana.
+- GameBanana: https://gamebanana.com/mods/745421 (UI Edits, público). Descarga verificada: SHA-256 idéntico al ZIP.
+- `main` = etiqueta `v1.0.0` = `a6f5ba2`. ZIP: `dist\hit-notifications-everywhere-1.0.0-world-1.8.0-win-x64.zip`.
+- Ficha, portada y galería: `dist\gamebanana\`. GameBanana rechaza el texto literal «STYLE=» en la descripción.
+- Declaración de IA en GameBanana: código Major, textos Major, diseño Moderate, arte Minor, audio N/A.
 
-## Futura actualización
+## Archivo local (fuera de git)
 
-- Calamar: varios calamares marcan a cada víctima (2-14 candidatos en 70 subidas de tinta); sin registro del juego
-  que una tinta con su calamar. Código conservado bajo `HN_EXPERIMENTAL_BLOOPER`; logs `runs\manual3`, `ink2/3/5`.
-- Kamek: `0xda5dd553` no nombra víctimas de forma fiable.
+- `archivo\investigacion-calamar-kamek.zip`: logs ink1-5, boot-gesso, manual3, c1-dump y volcados de `work\dump`.
+- `archivo\logs-pruebas.zip`: el resto de logs de `runs\` (las rutas `runs\...` citadas arriba están ahí).
+- `archivo\capturas-finales\`: mosaicos de evidencia (1J, 2J, 3J, 4J, Batalla).
+- `work\main.img` se regenera con `tools/analysis/nsoimage.py`. `testinstall` se conserva como copia funcional.
 
-## Objetos (pruebas manuales + logs)
+## Futuro
 
-| Estado | Objetos | Evidencia |
-| --- | --- | --- |
-| Confirmado con el jugador | caparazones verde, rojo y azul; plátano (rival); Bob-omb; flor de fuego; bumerán; martillo; superclaxon; rayo; estrella; Boo; plátano y caparazón verde triples | manual1-2, gp1, sv1, m1, mp3, mp4 |
-| Confirmado entre bots | Bill Bala, megachampiñón, flor de hielo, caparazón dorado, champiñón dorado | m1, manual1 |
-| Sin aviso por diseño | plátano propio o sin dueño, Boo sin robo (champiñón) | manual1-2 (`without notice`) |
-| Futura actualización | calamar, Kamek | — |
+- Icono del objeto responsable del golpe.
+- Calamar y Kamek (ver arriba).
