@@ -1,3 +1,6 @@
+1.0.0
+- First release. Same features as 1.0.0-rc.3. / Primera versión. Igual que 1.0.0-rc.3.
+
 1.0.0-rc.3
 - Impact emphasis: once the pair is in, the attacker's portrait gives a short pop,
   then the victim's, so it reads "A hits B" (smaller in split screen). /

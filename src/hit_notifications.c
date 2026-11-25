@@ -24,7 +24,7 @@
 #include "hn_events.h"
 #include "hn_sigs_180.h"
 
-#define HN_VERSION "1.0.0-rc.3"
+#define HN_VERSION "1.0.0"
 
 static const MkwPluginApi *api;
 static uint64_t main_base;
