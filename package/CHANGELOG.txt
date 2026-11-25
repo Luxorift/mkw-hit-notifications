@@ -1,0 +1,22 @@
+1.0.0
+- First release. Same features as 1.0.0-rc.3. / Primera versión. Igual que 1.0.0-rc.3.
+
+1.0.0-rc.3
+- Impact emphasis: once the pair is in, the attacker's portrait gives a short pop,
+  then the victim's, so it reads "A hits B" (smaller in split screen). /
+  Énfasis del golpe: con el par ya visible, un breve rebote del retrato del
+  atacante y después del de la víctima (más suave en pantalla dividida).
+
+1.0.0-rc.2
+- Split screen: arrow and staged fade work in every panel; notices are readable
+  and placed under the item slots in the mirrored right-hand panels (3 and 4
+  players). / Pantalla dividida: flecha y fundido en todos los paneles; avisos
+  legibles y bajo los objetos en los paneles derechos espejados (3 y 4 jugadores).
+- A later hit by the same racer is shown again once the previous notice has
+  closed. / Un golpe posterior del mismo corredor vuelve a mostrarse.
+- A HUD rebuilt between races or modes starts clean. / Un HUD reconstruido entre
+  carreras o modos empieza de cero.
+
+1.0.0-rc.1
+- First candidate: attacker → victim notices in VS, Grand Prix, Survival and
+  Battle; team filter; lightning and Boo attribution. / Primer candidato.

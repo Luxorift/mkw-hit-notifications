@@ -1,0 +1,43 @@
+Hit Notifications Everywhere / Avisos de golpes en todos los modos
+1.0.0 · Mario Kart World 1.8.0 · MKW Recomp (Windows x64)
+
+Los avisos «¡TOMA!» / «¡AY!» de Batalla en todos los modos: Carrera VS,
+Grand Prix, Supervivencia y Batalla, en un jugador y en pantalla dividida
+local (2 a 4 jugadores). Cada aviso muestra atacante → víctima: retrato y
+nombre del atacante, una flecha, retrato y nombre de la víctima. «¡TOMA!»
+cuando golpeas a alguien, «¡AY!» cuando alguien te golpea. Aparecen a la
+izquierda bajo las casillas de objetos (a la derecha en los paneles derechos,
+espejados, de 3 y 4 jugadores). Usan los panes, fuentes, retratos, nombres
+traducidos y animaciones del propio juego. No incluye ni modifica archivos
+del juego.
+
+Instalación
+Importa el ZIP desde Mods en el lanzador, o extrae la carpeta
+hit-notifications en la carpeta mods del juego y actívala en el lanzador.
+
+Desinstalación
+Para desactivarlo, quita la marca en Mods y reinicia. Para eliminarlo,
+bórralo desde Mods o borra la carpeta mods\hit-notifications con el juego
+cerrado. No toca las partidas guardadas.
+
+Compatibilidad
+- Solo Mario Kart World 1.8.0. Con otra versión del juego, o si el código que
+  necesita es distinto, el mod queda desactivado y muestra un aviso breve.
+- MKW Recomp con API de plugins 4 o posterior. Probado en MKW Recomp 0.1.18.
+- Probado junto con Driver Outfit Selector / Selector de atuendos.
+- Juego local de 1 a 4 jugadores probado. LAN y en línea sin probar.
+
+Funcionamiento y limitaciones
+- Batalla: los avisos del propio juego se muestran como par atacante → víctima,
+  nunca duplicados.
+- Por equipos: sin avisos entre compañeros.
+- Sin aviso por tus propios objetos, objetos sin dueño (un plátano cuyo dueño
+  se desconoce), muros y peligros del circuito, ni por un Boo que no roba nada.
+- Calamar y Kamek NO son compatibles por ahora: no muestran aviso. El juego no
+  registra qué calamar entintó a cada corredor y el mod nunca adivina.
+- Rayo: se nombra a quien lo usó en cada corredor alcanzado.
+
+Ajustes opcionales (variables de entorno, para diagnóstico)
+- MKW_HIT_NOTIFICATIONS_LOG=1: una línea de registro por golpe y aviso, y una
+  línea de rendimiento por minuto.
+- MKW_HIT_NOTIFICATIONS_STYLE=native: solo el aviso nativo de un retrato.
