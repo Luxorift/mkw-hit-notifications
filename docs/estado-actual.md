@@ -51,9 +51,28 @@ Detalle técnico: `docs/viabilidad.md`, `docs/fase-a.md`, `docs/fase-c.md`. No r
 - Batalla: la autoaceleración no existe en Batalla (el juego la bloquea); volante y objetos automáticos sí.
 - Sin cierres en ninguna sesión.
 
-## Pendiente para 1.0.0
+## Candidato 1.0.0-rc.2 (funcionalidades congeladas)
 
-- Fusión `feat/fase-c-hibrido` → `dev` → `main` y empaquetado (sin publicar).
+- ZIP: `dist\hit-notifications-everywhere-1.0.0-rc.2-world-1.8.0-win-x64.zip` (`tools/package.ps1 -Version ...`):
+  `hit-notifications/` con `plugin/hit-notifications.dll`, `README.txt` (EN), `LEEME.txt` (ES), `CHANGELOG.txt`,
+  `MKW-Recomp-LICENSE.txt`. Sin herramientas, pad-mirror, logs, partidas ni recursos del juego. La DLL no contiene
+  cadenas de depuración (los registros de nivel 2 solo existen con `HN_DEV`).
+- Instalación limpia del ZIP en `testinstall`: 2J (rc2-2p) y 3J (rc2-3p) con golpes reales, versión rc.2 activa.
+- Auditoría:
+  - HUD reconstruido en la misma dirección (otra carrera/modo): el panel se reinicia y vuelve a buscar sus panes
+    (`84515ff`, `012289c`). Antes: punteros a panes del HUD anterior.
+  - Juego con código distinto (`-DHN_TEST_OTHER_BUILD`, runs\badsig): «code differs», ningún hook, aviso en pantalla,
+    juego sigue sin cierre. Versión distinta de 1.8.0: el plugin no arranca (mensaje del gestor).
+  - Hooks: 5 obligatorios (si falla uno, se detiene y avisa) + mensajes de objetos opcional. Lecturas guardadas por
+    `readable`/alineación; estado compartido bajo spinlock; fundido y temporizadores por panel.
+- A/B de rendimiento (GP 1J, mismo arranque y circuito; runs\ab-on, ab-off): carrera 30,0 / 30,0 / 29,9 / 29,9 fps con
+  el mod y 30,0 / 30,0 / 29,9 / 29,9 sin él; 1 % bajo 28,6 / 28,4 / 26,8 frente a 29,0 / 28,4 / 27,8 (ruido de
+  carga). Trabajo del plugin 0,49-0,63 ms por segundo.
+- Evidencias: `dist\evidencias-1.0.0-rc.2\` (1J GP «¡TOMA!»/«¡AY!», 2J, 3J, 4J, Batalla 4J).
+
+## Pendiente (aprobación del usuario)
+
+- `dev` → `main` y etiqueta `v1.0.0`. Publicación en GameBanana.
 
 ## Futura actualización
 
