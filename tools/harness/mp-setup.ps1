@@ -16,7 +16,10 @@ for ($i = 0; $i -lt $Mode; $i++) { & $c "press 1 DOWN 4"; Start-Sleep -Milliseco
 & $st -Shot (Join-Path $Shots 'assists-before.png') | Out-Null
 # Assists: player 1 starts No/No/No, guests Si/No/No (MKW 1.8.0 defaults, reset every session).
 $r = Join-Path $PSScriptRoot 'route.ps1'
-foreach ($k in 'RIGHT','DOWN','RIGHT','DOWN','RIGHT') { & $r $k p1 }
+# player 1 ignores value changes for a few seconds after the menu opens: wait, then LCLICK held 40 frames, the key
+# 10 frames, 1.5 s apart
+Start-Sleep 8
+foreach ($k in 'RIGHT','DOWN','RIGHT','DOWN','RIGHT') { & $c "press 1 LCLICK 40"; Start-Sleep -Milliseconds 150; & $c "press 1 $k 10"; Start-Sleep 1.5 }
 foreach ($k in 'DOWN','RIGHT','DOWN','RIGHT') { & $r $k others }
 Start-Sleep 1
 & $st -Shot (Join-Path $Shots 'assists-after.png') | Out-Null

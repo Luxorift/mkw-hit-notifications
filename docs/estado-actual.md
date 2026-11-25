@@ -1,4 +1,4 @@
-# Estado actual (2026-11-24) — camino a 1.0.0
+# Estado actual (2026-11-25) — camino a 1.0.0
 
 Rama `feat/fase-c-hibrido`; último commit: `git log -1`. `main`/`dev` = `4e4c4a3`. Versión del plugin: `1.0.0-rc.1`.
 Detalle técnico: `docs/viabilidad.md`, `docs/fase-a.md`, `docs/fase-c.md`. No repetir esas investigaciones.
@@ -15,21 +15,45 @@ Detalle técnico: `docs/viabilidad.md`, `docs/fase-a.md`, `docs/fase-c.md`. No r
 - `D:\Proyectos\mkw-hit-notifications\testinstall` (copia aislada; MKW Recomp 0.1.18, juego 1.8.0).
 - Lanzador manual: `testinstall\Probar-Hit-Notifications.bat` (1080p, pantalla completa, hit-notifications y
   selector-outfits, registro activo). Partida con volante inteligente, autoaceleración y objetos automáticos.
-- Logs de cada sesión en `runs\` (manual1-3, gp1, sv1, m1-all-items, sp2-split, ink2-5, rel1 …).
+- Logs de cada sesión en `runs\` (manual1-3, gp1, sv1, m1-all-items, sp2-split, ink2-5, rel1, mp2-teams, mp3, mp4,
+  mpb4, sp1-reg …).
+
+## Multijugador automatizado (un solo mando físico)
+
+- `MKW_VIRTUAL_PADS=N` + mod de pruebas `pad-mirror` (`tools/padmirror`, nunca se distribuye): los mandos 2-4 siguen
+  al 1; con LCLICK pulsado la tecla va solo al jugador 1, con RCLICK solo a los demás (`tools/harness/route.ps1`).
+- `tools/harness/mp-setup.ps1 -Mode 2|3 -Players 2|3|4`: menú multijugador → ayudas de cada jugador.
+  El jugador 1 ignora cambios de valor unos segundos tras abrir el menú (se espera 8 s). Comprobar siempre la captura
+  `assists-after.png`: si J1 sigue en No, repetir LCLICK + tecla con pausas de 1,5 s.
+- Rejilla de objetos: aparece tras confirmar reglas (y tras equipos). Secuencia ofensiva en `docs` de sesión: plátano,
+  triple plátano, verde, triple verde, rojo, triple rojo, Bob-omb, flor de fuego, bumerán, martillo, superclaxon.
+- `tools/harness/autorace.ps1 -Hold N`: mantiene A (Batalla no tiene autoaceleración).
 
 ## Terminado (evidencia real)
 
 - Diseño híbrido atacante → víctima con panes nativos, alineado por matrices globales; animación escalonada.
 - Modos: VS, Grand Prix, Supervivencia; Batalla reutiliza sus avisos como par sin duplicar.
 - Coexistencia con Driver Outfit Selector (ambos plugins activos en GP y sesiones manuales).
-- Rendimiento (rel1, VS 30 fps, 24 corredores): 87 446 llamadas por minuto, 0,52 ms de trabajo del plugin por
-  segundo (0,35 µs por llamada), velocidad del juego 1,00x.
-- Sin cierres en ninguna sesión desde la fase C.
+- Filtro de equipos (`0x8f8b10`): 2J por equipos (mp2-teams), 8 golpes entre compañeros sin aviso, golpes contra
+  rivales con aviso en el panel correcto.
+- Pantalla dividida con golpes reales y build de distribución:
+  - 3J (mp3): 14 avisos en los 3 paneles; el 4.º cuadrante (sin jugador) sin avisos.
+  - 4J (mp4): 16 avisos en los 4 paneles; golpes entre jugadores dan «¡TOMA!» y «¡AY!» simultáneos en sus paneles.
+  - Golpe repetido del mismo rival tras cerrar el aviso anterior: se muestra de nuevo (1→11 en 3J; 1→0 y 3→0 en 4J).
+  - Batalla 4J (mpb4): 14 pares nativos en los 4 paneles, 0 avisos del plugin (sin duplicados).
+- Correcciones de esta tanda:
+  - Flecha invisible en el 2.º panel: el reloj del fundido era compartido; ahora uno por panel (`73962bf`).
+  - Avisos espejados en los paneles derechos de 3J/4J (HUD con escala X negativa): colocación con signo de espejo,
+    par desespejado y situado bajo los objetos a la derecha (`e930032`).
+- Rendimiento (`perf:`): 1J VS 0,52 ms/s; 3J 0,50-0,75 ms/s; 4J 0,55-0,85 ms/s; Batalla 4J 0,50-0,75 ms/s
+  (≈0,5 µs por llamada). FPS en pantalla dividida 20-26 (30 objetivo) lo limita el juego/GPU, no el plugin.
+- 1J tras los cambios (sp1-reg): 5 avisos reales, mismo diseño y posición que antes.
+- Batalla: la autoaceleración no existe en Batalla (el juego la bloquea); volante y objetos automáticos sí.
+- Sin cierres en ninguna sesión.
 
 ## Pendiente para 1.0.0
 
-- Filtro de equipos: implementado (`0x8f8b10`), sin prueba real.
-- Pantalla dividida 2/3/4 jugadores con golpes reales: colocación por panel validada con avisos demo (2 y 4).
+- Fusión `feat/fase-c-hibrido` → `dev` → `main` y empaquetado (sin publicar).
 
 ## Futura actualización
 
@@ -41,7 +65,7 @@ Detalle técnico: `docs/viabilidad.md`, `docs/fase-a.md`, `docs/fase-c.md`. No r
 
 | Estado | Objetos | Evidencia |
 | --- | --- | --- |
-| Confirmado con el jugador | caparazones verde, rojo y azul; plátano (rival); Bob-omb; flor de fuego; bumerán; martillo; superclaxon; rayo; estrella; Boo; plátano y caparazón verde triples | manual1-2, gp1, sv1, m1 |
+| Confirmado con el jugador | caparazones verde, rojo y azul; plátano (rival); Bob-omb; flor de fuego; bumerán; martillo; superclaxon; rayo; estrella; Boo; plátano y caparazón verde triples | manual1-2, gp1, sv1, m1, mp3, mp4 |
 | Confirmado entre bots | Bill Bala, megachampiñón, flor de hielo, caparazón dorado, champiñón dorado | m1, manual1 |
 | Sin aviso por diseño | plátano propio o sin dueño, Boo sin robo (champiñón) | manual1-2 (`without notice`) |
 | Futura actualización | calamar, Kamek | — |
