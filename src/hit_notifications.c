@@ -91,6 +91,7 @@ enum { MSG_RACER = 0x0695388f, MSG_THUNDER = 0x84e1afa3, MSG_BOO_TARGET = 0xcea3
 #define ITEM_TERESA 16
 #define ITEM_GESSO 25
 #define ITEM_KAMECK 22
+#define GESSO_DELAY_MAX 8000   // ms; first measured run (gp1): the ink came > 3 s after the use
 static const char *const item_names[26] = {"none", "banana", "green shell", "red shell", "mushroom", "star",
     "lightning", "golden mushroom", "bob-omb", "spiny shell", "bullet bill", "coin shell", "feather", "fire flower",
     "coin", "super horn", "boo", "boomerang", "ice flower", "food", "mega mushroom", "crystal ball", "kamek",
@@ -199,8 +200,15 @@ static void kart_update(MkwCpu *c)
         if (u >= 0 && u != victim) attacker = u;
     }
     lock();
+    int32_t before = -2;
+    for (int i = 0; i < hits.ntracks; ++i) if (hits.tracks[i].key == reaction) before = hits.tracks[i].type;
     int added = hn_observe(&hits, reaction, victim, type, attacker, now);
     unlock();
+    // a reaction that starts without a usable attacker (own item, an item without owner, the course): no notice; logged
+    // so a missing notice can be traced
+    if (verbose && !added && type >= 0 && before < 0 && (attacker < 0 || attacker == victim))
+        api->log("hit: racer %d reaction %d without notice (attacker %d%s)", victim, type, attacker,
+                 attacker == victim ? ", its own item" : "");
     if (added && verbose) {
         int li = attacker >= 0 && attacker < HN_MAX_RACERS ? last_item[attacker].item : 0;
         uint64_t age = attacker >= 0 && attacker < HN_MAX_RACERS && last_item[attacker].ms ? now - last_item[attacker].ms : 0;
@@ -220,7 +228,7 @@ static void kart_update(MkwCpu *c)
         }
     }
     // the Blooper's ink: VehicleMoveAction ([holder+0x158]) +0x1ac rises from 0 on an inked kart. Its author is the
-    // only racer who used a Blooper in the last 3 s (two Bloopers in that window: nobody is named).
+    // only racer who used a Blooper shortly before (two Bloopers in that window: nobody is named).
     uint64_t action = ptr_at(holder + VM_ACTION);
     if (action && victim >= 0 && victim < HN_MAX_RACERS) {
         static int32_t ink_prev[HN_MAX_RACERS];
@@ -228,11 +236,16 @@ static void kart_update(MkwCpu *c)
         if (ink > 0 && ink_prev[victim] <= 0) {
             int32_t user = -1;
             lock();
-            if (gesso[0].ms && now - gesso[0].ms < 3000 && (!gesso[1].ms || now - gesso[1].ms >= 3000 || gesso[1].user == gesso[0].user))
+            // the ink lands GESSO_DELAY_MAX ms at most after the use (the Blooper flies ahead first); a second Blooper by
+            // someone else in that window makes the author ambiguous: nobody is named
+            uint64_t age = gesso[0].ms ? now - gesso[0].ms : 0;
+            if (gesso[0].ms && age < GESSO_DELAY_MAX &&
+                (!gesso[1].ms || now - gesso[1].ms >= GESSO_DELAY_MAX || gesso[1].user == gesso[0].user))
                 user = gesso[0].user;
             if (user >= 0 && user != victim) hn_push(&hits, victim, user, 100 + ITEM_GESSO, now);
             unlock();
-            if (verbose) api->log("item: racer %d inked (level %d), by racer %d", victim, ink, user);
+            if (verbose) api->log("item: racer %d inked (level %d), by racer %d, %llu ms after the last Blooper", victim, ink,
+                                  user, (unsigned long long)age);
         }
         ink_prev[victim] = ink;
     }

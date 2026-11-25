@@ -30,17 +30,32 @@ Detalle técnico: `docs/viabilidad.md`, `docs/fase-a.md`, `docs/fase-c.md`. No r
 - Filtro de equipos: implementado (`0x8f8b10`), sin prueba en VS por equipos.
 - Rendimiento: sin medición formal; sin caídas visibles en las sesiones.
 
+## Sesión manual 1 (runs/manual1.log, 41 avisos)
+
+- Boo confirmado: «¡TOMA!» al robar (3 casos) y «¡AY!» Koopa → Rosalina al recibirlo. Boo sin objetivo
+  (`Boo on racer -1`) = champiñón nativo, sin aviso: correcto.
+- Estrella confirmada («¡TOMA!» 2 casos). Plátano de rival confirmado («¡AY!» 3 casos).
+- Plátano sin aviso: el registro no guardaba reacciones sin atacante. El jugador soltó 15 plátanos propios; un plátano
+  propio (atacante = víctima) o caído sin dueño no da aviso, igual que en Batalla. Desde `0ecb40a+1` cada reacción sin
+  aviso queda registrada (`hit: racer N reaction T without notice (attacker A)`).
+- Bill Bala: el jugador no lo recibió (62 usos de bots). Evidencia de bots: un Bill Bala produce una reacción normal con
+  atacante (`racer 12 hit by racer 4`, 0,5 s después de su uso): ya cubierto, sin evento adicional que inventar.
+- Calamar: no salió en la sesión.
+
 ## Errores conocidos
 
-- Calamar: el nivel de tinta se detecta (`VehicleMoveAction+0x1ac`) pero el atacante sale −1: la tinta llega más de
-  3 s después del uso. Ampliar la ventana y validar.
-- Captura vacía ocasional en series automáticas (el par se abre antes de la captura): solo del arnés.
+- Calamar: la tinta llega más de 3 s después del uso. Ventana ampliada a 8 s (`GESSO_DELAY_MAX`); el registro mide el
+  retraso real (`... ms after the last Blooper`). Sin validar.
+- Kamek: `0xda5dd553` no nombra víctimas de forma fiable: sin aviso.
+- Captura vacía ocasional en series automáticas: solo del arnés.
 
 ## Objetos
 
 | Estado | Objetos |
 | --- | --- |
-| Confirmado con aviso real | caparazón verde, rojo, azul; plátano; Bob-omb; flor de fuego; bumerán; martillo; superclaxon; rayo |
-| Detectado (golpes entre bots), sin aviso propio capturado | estrella, megachampiñón, flor de hielo, caparazón dorado (coin shell), champiñón dorado |
-| Pendiente | Bill Bala, triples (se atribuyen como el simple), Boo (aviso), calamar (ventana) |
-| No atribuible | Kamek (no nombra víctima fiable), daños de enemigos/obstáculos invocados por Kamek |
+| Confirmado con aviso real del jugador | caparazones verde, rojo y azul; plátano (rival); Bob-omb; flores de fuego y hielo*; bumerán; martillo; superclaxon; rayo; estrella; Boo |
+| Confirmado entre bots (sin aviso del jugador) | Bill Bala, megachampiñón, caparazón dorado, champiñón dorado |
+| Pendiente de validar | calamar (ventana 8 s), triples (se atribuyen como el simple) |
+| Sin aviso por diseño | plátano propio o sin dueño, Boo sin robo, Kamek, daños de enemigos u obstáculos de Kamek |
+
+\* flor de hielo: reacción 4 confirmada entre bots.
