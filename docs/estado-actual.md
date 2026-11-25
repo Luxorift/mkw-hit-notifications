@@ -70,6 +70,14 @@ Detalle técnico: `docs/viabilidad.md`, `docs/fase-a.md`, `docs/fase-c.md`. No r
   carga). Trabajo del plugin 0,49-0,63 ms por segundo.
 - Evidencias: `dist\evidencias-1.0.0-rc.2\` (1J GP «¡TOMA!»/«¡AY!», 2J, 3J, 4J, Batalla 4J).
 
+## 1.0.0-rc.3: énfasis del golpe
+
+- Rebote breve del retrato del atacante y, 0,14 s después, del de la víctima (solo hojas `P_CharaIcon_00/01`).
+  El atacante espera a que su retrato se asiente tras la entrada nativa (máx. 1 s). Menor amplitud en pantalla dividida.
+- Pruebas cortas: 1J demo con traza (pop3), Batalla 4J real (popb4b: solo pares nativos, retratos estables), GP 1J
+  real con la DLL del ZIP rc.3 (rc3-1p, 6 avisos).
+- ZIP: `dist\hit-notifications-everywhere-1.0.0-rc.3-world-1.8.0-win-x64.zip` (SHA-256 en `dist\SHA256SUMS.txt`).
+
 ## Pendiente (aprobación del usuario)
 
 - `dev` → `main` y etiqueta `v1.0.0`. Publicación en GameBanana.
