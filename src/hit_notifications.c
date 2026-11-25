@@ -647,7 +647,9 @@ static float gy(uint64_t p) { return pane_f(p, 0x8c); }
 
 // A pane's global placement (no rotation in these layouts). Container panes keep their own matrix; for a leaf it is
 // derived from its parent's matrix and its own local values, which stays right while the leaf is faded out.
-typedef struct { float x, y, s; } Glb;
+// The HUDs of the right-hand panels in 3 and 4 player split screen are mirrored (a negative x scale above them): s is
+// the scale's size and fx its x sign.
+typedef struct { float x, y, s, fx; } Glb;
 static int glb_ok(const Glb *g)
 {
     return g->s > 0.01f && g->s < 20 && g->x > -1e4f && g->x < 1e4f && g->y > -1e4f && g->y < 1e4f;
@@ -655,7 +657,8 @@ static int glb_ok(const Glb *g)
 static int glb_mtx(uint64_t p, Glb *g)
 {
     if (!p) return 0;
-    g->s = gsc(p); g->x = gx(p); g->y = gy(p);
+    float m = gsc(p);
+    g->s = m < 0 ? -m : m; g->fx = m < 0 ? -1.0f : 1.0f; g->x = gx(p); g->y = gy(p);
     return glb_ok(g);
 }
 static int glb_parent(uint64_t p, Glb *g) { return p && glb_mtx(rd64(p + PANE_PARENT), g); }
@@ -663,15 +666,17 @@ static int glb_leaf(uint64_t p, Glb *g)
 {
     Glb q;
     if (!glb_parent(p, &q)) return 0;
-    g->s = q.s * pane_f(p, PANE_S);
-    g->x = q.x + q.s * pane_f(p, PANE_T);
+    float ls = pane_f(p, PANE_S);
+    g->s = q.s * (ls < 0 ? -ls : ls);
+    g->fx = ls < 0 ? -q.fx : q.fx;
+    g->x = q.x + q.fx * q.s * pane_f(p, PANE_T);
     g->y = q.y + q.s * pane_f(p, PANE_T + 4);
     return glb_ok(g);
 }
 
 // Places pane p (scale and position) so that `ref` (p, or a pane inside p whose placement relative to p is read from
-// the last frame's matrices) is drawn at (tx, ty) with global scale ts. Not cumulative: every frame is solved from the
-// parent's matrix, so a stale matrix cannot make it drift. ts <= 0 keeps the scale.
+// the last frame's matrices) is drawn at (tx, ty) with global scale ts, never mirrored. Not cumulative: every frame is
+// solved from the parent's matrix, so a stale matrix cannot make it drift. ts <= 0 keeps the scale.
 static void place(uint64_t p, uint64_t ref, int ref_is_leaf, float tx, float ty, float ts)
 {
     Glb par, pg, rg;
@@ -679,12 +684,13 @@ static void place(uint64_t p, uint64_t ref, int ref_is_leaf, float tx, float ty,
     if (!(ref == p ? (rg = pg, 1) : ref_is_leaf ? glb_leaf(ref, &rg) : glb_mtx(ref, &rg))) return;
     float own = pane_f(p, PANE_S);
     float k = rg.s / pg.s;                      // ref's scale inside p
-    float ns = ts > 0 ? ts / (par.s * k) : own;  // p's new local scale
+    float ns = ts > 0 ? ts / (par.s * k) : (own < 0 ? -own : own);  // p's new local scale
     if (!(ns > 0.05f && ns < 8)) return;
-    // ref's offset from p, in p's local units, then p's new local position
-    float ox = (rg.x - pg.x) / pg.s, oy = (rg.y - pg.y) / pg.s;
-    float lx = (tx - par.x) / par.s - ox * ns, ly = (ty - par.y) / par.s - oy * ns;
-    pane_scale(p, ns, ns);
+    // ref's offset from p, in p's local units, then p's new local position; p's x scale takes the parent's sign, so
+    // p is drawn unmirrored
+    float ox = (rg.x - pg.x) / (pg.fx * pg.s), oy = (rg.y - pg.y) / pg.s;
+    float lx = (tx - par.s * ns * ox - par.x) / (par.fx * par.s), ly = (ty - par.y) / par.s - oy * ns;
+    pane_scale(p, ns * par.fx, ns);
     pane_xy(p, lx, ly);
 }
 
@@ -749,8 +755,11 @@ static void panel_layout(Panel *p)
     double t = p->t0 >= 0 ? now_s() - p->t0 : -1;
 
     // the victim (Hit part) is placed directly; everything else follows its portrait as the game draws it
-    pane_xy(p->part[1], pl.cx + pl.d, pl.cy);
-    pane_scale(p->part[1], s, s);
+    // in a mirrored HUD the pair goes to the mirrored place (under the item slots, on the right) and is unmirrored
+    Glb hp;
+    float fx = glb_parent(p->part[1], &hp) ? hp.fx : 1.0f;
+    pane_xy(p->part[1], pl.cx + fx * pl.d, pl.cy);
+    pane_scale(p->part[1], s * fx, s);
     pane_show(p->part[1], 1);
     Glb hi, hn;
     int live = glb_mtx(p->hit_icon, &hi) && hi.s > 0.2f && glb_leaf(p->hit_tname, &hn);
