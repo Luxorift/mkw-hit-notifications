@@ -61,6 +61,7 @@ int hn_take(const HnState *s, HnCursor *c, int attacker_side, int32_t me, uint64
         if (h->seq != n) continue;
         if (now_ms - h->time_ms > HN_MAX_AGE_MS) break;
         if ((attacker_side ? h->attacker : h->victim) != me) continue;
+        if (attacker_side && h->type >= HN_TYPE_VICTIM_ONLY) continue;
         if (h->victim == c->last_victim && h->attacker == c->last_attacker && now_ms - c->last_ms < HN_REPEAT_MS)
             break;
         *out = *h;

@@ -41,10 +41,18 @@ Detalle técnico: `docs/viabilidad.md`, `docs/fase-a.md`, `docs/fase-c.md`. No r
   atacante (`racer 12 hit by racer 4`, 0,5 s después de su uso): ya cubierto, sin evento adicional que inventar.
 - Calamar: no salió en la sesión.
 
+## Sesión manual 2 (runs/manual2.log, 17 avisos)
+
+- Plátano triple y caparazón verde triple: correctos.
+- Calamar: sin aviso; causa en «Errores conocidos».
+
 ## Errores conocidos
 
-- Calamar: la tinta llega más de 3 s después del uso. Ventana ampliada a 8 s (`GESSO_DELAY_MAX`); el registro mide el
-  retraso real (`... ms after the last Blooper`). Sin validar.
+- Calamar (corregido, sin validar en juego): la ventana temporal fallaba porque los bots usan varios calamares a la vez
+  (manual2: 3 usos en el mismo instante, 13 karts entintados, `by racer -1`). Ahora la atribución es directa: el
+  actor del calamar (calc `0x209f040`) marca sus objetivos en `+0x598` (el dueño excluido) al empezar a entintar;
+  dueño = `[[[kart+0x248]+0xc8]+0x3c]` del kart de su handle (`+0x50/+0x58`). Un kart entintado se atribuye solo si
+  exactamente un dueño lo marcó. Solo «¡AY!» (tipo `HN_TYPE_VICTIM_ONLY`); sin «¡TOMA!».
 - Kamek: `0xda5dd553` no nombra víctimas de forma fiable: sin aviso.
 - Captura vacía ocasional en series automáticas: solo del arnés.
 
@@ -52,8 +60,8 @@ Detalle técnico: `docs/viabilidad.md`, `docs/fase-a.md`, `docs/fase-c.md`. No r
 
 | Estado | Objetos |
 | --- | --- |
-| Confirmado con aviso real del jugador | caparazones verde, rojo y azul; plátano (rival); Bob-omb; flor de fuego; bumerán; martillo; superclaxon; rayo; estrella; Boo |
+| Confirmado con aviso real del jugador | caparazones verde, rojo y azul; plátano (rival); Bob-omb; flor de fuego; bumerán; martillo; superclaxon; rayo; estrella; Boo; plátano y caparazón verde triples |
 | Confirmado entre bots (sin aviso del jugador) | Bill Bala, megachampiñón, flor de hielo (reacción 4), caparazón dorado, champiñón dorado |
-| Pendiente de validar | calamar (ventana 8 s), triples (se atribuyen como el simple) |
+| Pendiente de validar | calamar (atribución directa, solo «¡AY!») |
 | Sin aviso por diseño | plátano propio o sin dueño, Boo sin robo, Kamek, daños de enemigos u obstáculos de Kamek |
 

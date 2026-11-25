@@ -91,13 +91,11 @@ enum { MSG_RACER = 0x0695388f, MSG_THUNDER = 0x84e1afa3, MSG_BOO_TARGET = 0xcea3
 #define ITEM_TERESA 16
 #define ITEM_GESSO 25
 #define ITEM_KAMECK 22
-#define GESSO_DELAY_MAX 8000   // ms; first measured run (gp1): the ink came > 3 s after the use
 static const char *const item_names[26] = {"none", "banana", "green shell", "red shell", "mushroom", "star",
     "lightning", "golden mushroom", "bob-omb", "spiny shell", "bullet bill", "coin shell", "feather", "fire flower",
     "coin", "super horn", "boo", "boomerang", "ice flower", "food", "mega mushroom", "crystal ball", "kamek",
     "coin box", "hammer", "blooper"};
 static struct { int32_t item; uint64_t ms; } last_item[HN_MAX_RACERS];   // research: each racer's last item used
-static struct { int32_t user; uint64_t ms; } gesso[2];                   // the two latest Blooper uses
 static struct { uint64_t comp; int32_t racer; int32_t boo_target; } comps[32];
 static atomic_int thunder_user = -1;
 static atomic_ullong thunder_ms;
@@ -143,13 +141,6 @@ static void item_msg(MkwCpu *c)
                 last_item[comps[k].racer].item = v[0];
                 last_item[comps[k].racer].ms = GetTickCount64();
                 if (verbose && v[0] != ITEM_TERESA) api->log("item: racer %d used %s", comps[k].racer, item_names[v[0]]);
-                if (v[0] == ITEM_GESSO) {
-                    lock();
-                    gesso[1] = gesso[0];
-                    gesso[0].user = comps[k].racer;
-                    gesso[0].ms = GetTickCount64();
-                    unlock();
-                }
             }
             if (k >= 0 && v[0] == ITEM_TERESA) {
                 int32_t t = comps[k].boo_target;
@@ -176,6 +167,54 @@ static void item_msg(MkwCpu *c)
                  (unsigned long long)ptr_at(self + 0x38), ok1, one, ok2, two[0], two[1]);
     }
     api->call_original(c);
+}
+
+// ---- the Blooper actor (calc main+0x209f040, vtable slot main+0x35a4a50): owner kart by handle (+0x50 base, +0x58 id,
+// base+0x88 id check, base+0x80 kart), owner racer [[[kart+0x248]+0xc8]+0x3c]; state +0x520 (1 flying, 2 inking);
+// main+0x20a0270 marks its targets at +0x598 (one byte per racer, the owner excluded) when it starts inking.
+#define GESSO_ACTORS 8
+typedef struct { uint64_t actor; int32_t owner; int marked; uint8_t targets[HN_MAX_RACERS]; uint64_t seen_ms; } GessoActor;
+static GessoActor gesso_actors[GESSO_ACTORS];
+
+static int32_t gesso_owner(uint64_t actor)
+{
+    uint64_t base = ptr_at(actor + 0x50);
+    int32_t id = rd32(actor + 0x58);
+    if (!base || id == -1 || rd32(base + 0x88) != id) return -1;
+    uint64_t kart = ptr_at(base + 0x80);
+    if (!kart || (uint32_t)(rd32(kart + 0x2c) - 7) < 5) return -1;
+    uint64_t info = ptr_at(ptr_at(kart + 0x248) + 0xc8);
+    if (!info) return -1;
+    int32_t r = rd32(info + 0x3c);
+    return r >= 0 && r < HN_MAX_RACERS ? r : -1;
+}
+
+static void gesso_calc(MkwCpu *c)
+{
+    uint64_t actor = c->x[0];
+    api->call_original(c);
+    if (!readable(actor) || (actor & 7)) return;
+    int32_t owner = gesso_owner(actor);
+    int marked = rd32(actor + 0x520) == 2 || rd32(actor + 0x524) == 2;
+    uint64_t now = GetTickCount64();
+    lock();
+    GessoActor *g = NULL, *old = &gesso_actors[0];
+    for (int k = 0; k < GESSO_ACTORS; ++k) {
+        if (gesso_actors[k].actor == actor) g = &gesso_actors[k];
+        if (gesso_actors[k].seen_ms < old->seen_ms) old = &gesso_actors[k];
+    }
+    if (!g) { g = old; memset(g, 0, sizeof *g); g->actor = actor; }
+    if (owner >= 0) g->owner = owner;
+    if (marked && !g->marked && verbose) {
+        int n = 0;
+        for (int r = 0; r < HN_MAX_RACERS && r < 26; ++r) n += rd8(actor + 0x598 + r) == 1;
+        api->log("item: racer %d's Blooper marked %d racers", g->owner, n);
+    }
+    g->marked = marked;
+    if (marked)
+        for (int r = 0; r < HN_MAX_RACERS; ++r) g->targets[r] = r < 26 && rd8(actor + 0x598 + r) == 1;
+    g->seen_ms = now;
+    unlock();
 }
 
 // ---- hit detection: after each kart update
@@ -228,24 +267,25 @@ static void kart_update(MkwCpu *c)
         }
     }
     // the Blooper's ink: VehicleMoveAction ([holder+0x158]) +0x1ac rises from 0 on an inked kart. Its author is the
-    // only racer who used a Blooper shortly before (two Bloopers in that window: nobody is named).
+    // owner of the Blooper actor that marked this racer (gesso_calc), never a guess from timing.
     uint64_t action = ptr_at(holder + VM_ACTION);
     if (action && victim >= 0 && victim < HN_MAX_RACERS) {
         static int32_t ink_prev[HN_MAX_RACERS];
         int32_t ink = rd32(action + ACTION_INK);
         if (ink > 0 && ink_prev[victim] <= 0) {
-            int32_t user = -1;
+            int32_t user = -1, owners = 0;
             lock();
-            // the ink lands GESSO_DELAY_MAX ms at most after the use (the Blooper flies ahead first); a second Blooper by
-            // someone else in that window makes the author ambiguous: nobody is named
-            uint64_t age = gesso[0].ms ? now - gesso[0].ms : 0;
-            if (gesso[0].ms && age < GESSO_DELAY_MAX &&
-                (!gesso[1].ms || now - gesso[1].ms >= GESSO_DELAY_MAX || gesso[1].user == gesso[0].user))
-                user = gesso[0].user;
-            if (user >= 0 && user != victim) hn_push(&hits, victim, user, 100 + ITEM_GESSO, now);
+            for (int k = 0; k < GESSO_ACTORS; ++k) {
+                const GessoActor *g = &gesso_actors[k];
+                if (!g->actor || now - g->seen_ms > 1000 || !g->marked || g->owner < 0 || g->owner == victim) continue;
+                if (!g->targets[victim]) continue;
+                if (g->owner != user) { user = g->owner; ++owners; }
+            }
+            if (owners != 1) user = -1;   // no Blooper marked this racer, or two did: nobody is named
+            if (user >= 0) hn_push(&hits, victim, user, HN_TYPE_VICTIM_ONLY + ITEM_GESSO, now);
             unlock();
-            if (verbose) api->log("item: racer %d inked (level %d), by racer %d, %llu ms after the last Blooper", victim, ink,
-                                  user, (unsigned long long)age);
+            if (verbose) api->log("item: racer %d inked (level %d) by racer %d (%d Blooper owners marked it)", victim, ink,
+                                  user, owners);
         }
         ink_prev[victim] = ink;
     }
@@ -957,6 +997,8 @@ static void loaded(void *user)
             return;
         }
     }
+    if (rd64(main_base + 0x35a4a50) != main_base + 0x209f040 || !api->override_address(main_base + 0x209f040, gesso_calc))
+        api->log("hit-notifications: Blooper actor unavailable (ink not attributed)");
     if (!api->override_address(main_base + 0xa7fb80, item_msg))
         api->log("hit-notifications: item messages unavailable (lightning and Boo not attributed)");
     api->log("hit-notifications %s: active for Mario Kart World %s (mkw-recomp %s)", HN_VERSION, api->game_version,

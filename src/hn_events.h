@@ -14,6 +14,7 @@
 #define HN_RING 64            // hits kept for the notice controls
 #define HN_MAX_AGE_MS 1500    // a hit older than this is never shown
 #define HN_REPEAT_MS 700      // the same victim/attacker pair is not shown twice within this time
+#define HN_TYPE_VICTIM_ONLY 1000   // hits of this type and above show only the victim's "¡AY!" (Blooper ink)
 
 typedef struct {
     int32_t victim, attacker, type;

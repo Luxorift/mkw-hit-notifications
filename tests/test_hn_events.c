@@ -95,8 +95,20 @@ static void test_track_table_wraps(void)
     CHECK(hn_observe(&s, 0x999900, 1, 1, 2, 0) == 1);
 }
 
+static void test_victim_only(void)
+{
+    HnState s; hn_reset(&s);
+    HnCursor toma, ay; hn_cursor_reset(&toma, &s); hn_cursor_reset(&ay, &s);
+    hn_push(&s, 0, 5, HN_TYPE_VICTIM_ONLY + 25, 100);   // racer 5 inked me
+    hn_push(&s, 7, 0, HN_TYPE_VICTIM_ONLY + 25, 100);   // I inked racer 7
+    HnHit h;
+    CHECK(hn_take(&s, &ay, 0, 0, 110, &h) == 1 && h.attacker == 5);
+    CHECK(hn_take(&s, &toma, 1, 0, 110, &h) == 0);       // no ¡TOMA! for ink
+}
+
 int main(void)
 {
+    test_victim_only();
     test_new_hit_once();
     test_no_attacker_no_hit();
     test_attacker_change_during_reaction();
