@@ -444,6 +444,7 @@ typedef struct {
     double t0;                 // pair start (seconds, QPC), < 0 none
     int arming;                // a pair waits for both halves to open before its staged entrance starts
     double arm_t;              // when it began waiting (it waits at most 0.25 s)
+    double fade_last;          // last fade step of this panel (each panel keeps its own clock)
     float rest[6];             // victim portrait (x, y, scale) and name (x, y, scale) once its notice settled
     int rest_ok;
     float root_w, root_h;
@@ -716,10 +717,9 @@ static float envelope(int g, double t)
 
 static void panel_fade(Panel *p, double t, int toma)
 {
-    static double last;
     double now = now_s();
-    float dt = (float)(now - last);
-    last = now;
+    float dt = (float)(now - p->fade_last);
+    p->fade_last = now;
     if (dt > 0.1f || dt < 0) dt = 0.1f;
     for (int k = 0; k < LEAF_N; ++k) {
         if (!p->leaf[k]) continue;
@@ -832,6 +832,15 @@ static void panel_layout(Panel *p)
                      "arrow %.2f (%.0f,%.0f) head %.2f (%.0f,%.0f)", t, a.s * p->hit_icon_w, a.x, a.y,
                      b.s * p->dmg_icon_w, b.x, b.y, c.s * p->hit_font, d.s * p->dmg_font, c.x, c.y, d.x, d.y, e.s, e.x,
                      e.y, f.s, f.x, f.y);
+            for (uint64_t q = p->arrow_text; q && is_pane(q); q = rd64(q + PANE_PARENT)) {
+                api->log("arrow chain panel %d %.24s flags %02x alpha %u glb %.2f (%.0f,%.0f) local (%.1f,%.1f) %.2f",
+                         p->player, (const char *)mkw_guest_ptr(q + 0xb0), rd8(q + PANE_FLAG), rd8(q + PANE_ALPHA), gsc(q),
+                         gx(q), gy(q), pane_f(q, PANE_T), pane_f(q, PANE_T + 4), pane_f(q, PANE_S));
+                if (q == p->root) break;
+            }
+            if (p->arrow_text)
+                api->log("arrow text panel %d len %u ch %04x", p->player, rd32(p->arrow_text + 0x208),
+                         readable(rd64(p->arrow_text + 0x200)) ? *(const uint16_t *)mkw_guest_ptr(rd64(p->arrow_text + 0x200)) : 0);
         }
     }
 }
@@ -924,7 +933,9 @@ static void notice_update(MkwCpu *c, int toma)
     // the secondary half shows the panel's own racer (shown == checked); a real notice never does, so a pending
     // secondary still waiting to be taken by the game is not mistaken for a new notice
     if (pending && shown != check) {
-        if (p->mode != (toma ? MODE_TOMA : MODE_AY) || p->shown[toma] != shown) {
+        // the same racer again counts as new once the last pair has closed (a later hit by the same racer)
+        int open = p->arming || (p->t0 >= 0 && now_s() - p->t0 < T_CLOSE);
+        if (p->mode != (toma ? MODE_TOMA : MODE_AY) || p->shown[toma] != shown || !open) {
             p->mode = toma ? MODE_TOMA : MODE_AY;
             p->shown[toma] = shown;
             p->secondary = !toma;
