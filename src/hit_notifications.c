@@ -24,7 +24,7 @@
 #include "hn_events.h"
 #include "hn_sigs_180.h"
 
-#define HN_VERSION "0.1.0"
+#define HN_VERSION "1.0.0-rc.1"
 
 static const MkwPluginApi *api;
 static uint64_t main_base;
@@ -181,6 +181,7 @@ static void item_msg(MkwCpu *c)
     api->call_original(c);
 }
 
+#ifdef HN_EXPERIMENTAL_BLOOPER   // future update: not attributable yet (docs/estado-actual.md)
 // ---- the Blooper actor (calc main+0x209f040, vtable slot main+0x35a4a50): owner kart by handle (+0x50 base, +0x58 id,
 // base+0x88 id check, base+0x80 kart), owner racer [[[kart+0x248]+0xc8]+0x3c]; state +0x520 (1 flying, 2 inking);
 // main+0x20a0270 marks its targets at +0x598 (one byte per racer, the owner excluded) when it starts inking.
@@ -232,11 +233,45 @@ static void gesso_calc(MkwCpu *c)
     unlock();
 }
 
+#endif
+
+// ---- cost of the plugin's own work (MKW_HIT_NOTIFICATIONS_LOG=1: one line a minute)
+static atomic_ullong cost_ticks, cost_calls;
+static double qpc_us(void)
+{
+    static double k;
+    if (!k) { LARGE_INTEGER f; QueryPerformanceFrequency(&f); k = 1e6 / (double)f.QuadPart; }
+    return k;
+}
+static uint64_t cost_begin(void) { LARGE_INTEGER t; QueryPerformanceCounter(&t); return (uint64_t)t.QuadPart; }
+static void cost_end(uint64_t t0)
+{
+    LARGE_INTEGER t;
+    QueryPerformanceCounter(&t);
+    atomic_fetch_add(&cost_ticks, (uint64_t)t.QuadPart - t0);
+    atomic_fetch_add(&cost_calls, 1);
+    static atomic_ullong next_ms;
+    uint64_t now = GetTickCount64(), n = atomic_load(&next_ms);
+    if (!verbose || now < n || !atomic_compare_exchange_strong(&next_ms, &n, now + 60000)) return;
+    if (!n) return;   // first call: start the clock
+    uint64_t ticks = atomic_exchange(&cost_ticks, 0), calls = atomic_exchange(&cost_calls, 0);
+    api->log("perf: %llu hook calls in 60 s, %.3f ms of plugin work per second (%.2f us per call)",
+             (unsigned long long)calls, ticks * qpc_us() / 1000.0 / 60.0, calls ? ticks * qpc_us() / calls : 0.0);
+}
+
 // ---- hit detection: after each kart update
+static void kart_work(uint64_t updater);
 static void kart_update(MkwCpu *c)
 {
     uint64_t updater = c->x[0];
     api->call_original(c);
+    uint64_t t0 = cost_begin();
+    kart_work(updater);
+    cost_end(t0);
+}
+
+static void kart_work(uint64_t updater)
+{
     uint64_t kart = ptr_at(updater + KART_OF_UPDATER);
     uint64_t holder = ptr_at(kart + SIM_HOLDER);
     uint64_t sim = ptr_at(holder + SIM);
@@ -281,6 +316,7 @@ static void kart_update(MkwCpu *c)
             last_type[k] = type;
         }
     }
+#ifdef HN_EXPERIMENTAL_BLOOPER
     // the Blooper's ink: VehicleMoveAction ([holder+0x158]) +0x1ac rises from 0 on an inked kart. Its author is the
     // owner of the Blooper actor that marked this racer (gesso_calc), never a guess from timing.
     uint64_t action = ptr_at(holder + VM_ACTION);
@@ -313,6 +349,7 @@ static void kart_update(MkwCpu *c)
         }
         ink_prev[victim] = ink;
     }
+#endif
     if (demo && victim == demo_me) demo_tick(now);
 }
 
@@ -549,7 +586,7 @@ static void panel_init(Panel *p)
     p->root_h = pane_f(root, PANE_SIZE + 4);
     p->ready = 1;
     api->log("hit-notifications: panel %d hybrid ready (HUD %.0fx%.0f)", p->player, p->root_w, p->root_h);
-    {
+    if (verbose > 1) {
         uint64_t w = ptr_at(p->ctrl[1] + 0x1c0), tbl = ptr_at(w + 0x10), fn = ptr_at(tbl + 0x478);
         api->log("settext: wrapper=%llx table=main+%llx fn=main+%llx", (unsigned long long)w,
                  (unsigned long long)(tbl - main_base), (unsigned long long)(fn - main_base));
@@ -953,7 +990,9 @@ static void notice_post(MkwCpu *c, int toma)
 static void toma_update(MkwCpu *c)
 {
     uint64_t ctrl = c->x[0];
+    uint64_t t0 = cost_begin();
     notice_update(c, 1);
+    cost_end(t0);
     api->call_original(c);
     c->x[0] = ctrl;
     notice_post(c, 1);
@@ -961,7 +1000,9 @@ static void toma_update(MkwCpu *c)
 static void ay_update(MkwCpu *c)
 {
     uint64_t ctrl = c->x[0];
+    uint64_t t0 = cost_begin();
     notice_update(c, 0);
+    cost_end(t0);
     api->call_original(c);
     c->x[0] = ctrl;
     notice_post(c, 0);
@@ -1021,14 +1062,17 @@ static void loaded(void *user)
             return;
         }
     }
+#ifdef HN_EXPERIMENTAL_BLOOPER
     if (rd64(main_base + 0x35a4a50) != main_base + 0x209f040 || !api->override_address(main_base + 0x209f040, gesso_calc))
         api->log("hit-notifications: Blooper actor unavailable (ink not attributed)");
+#endif
     if (!api->override_address(main_base + 0xa7fb80, item_msg))
         api->log("hit-notifications: item messages unavailable (lightning and Boo not attributed)");
     api->log("hit-notifications %s: active for Mario Kart World %s (mkw-recomp %s)", HN_VERSION, api->game_version,
              api->port_version);
 }
 
+#ifdef HN_DEV
 // development only (MKW_HIT_NOTIFICATIONS_MIRROR=1): players 2 to 4 press what player 1 presses, so one scripted
 // controller drives a split-screen test
 static atomic_ullong mirror_buttons;
@@ -1038,6 +1082,8 @@ static void mirror_pad(MkwPad *pad, void *user)
     if (pad->player == 0) atomic_store(&mirror_buttons, pad->buttons);
     else if (pad->player < 4) pad->buttons |= atomic_load(&mirror_buttons);
 }
+
+#endif
 
 MKW_PLUGIN_EXPORT int mkw_plugin_init(const MkwPluginApi *runtime, uint32_t version, const char **message)
 {
@@ -1054,6 +1100,9 @@ MKW_PLUGIN_EXPORT int mkw_plugin_init(const MkwPluginApi *runtime, uint32_t vers
     // MKW_HIT_NOTIFICATIONS_LOG=1 in the environment: one log line per hit and per notice shown.
     const char *v = getenv("MKW_HIT_NOTIFICATIONS_LOG");
     verbose = v ? atoi(v) : 0;
+#ifndef HN_DEV
+    if (verbose > 1) verbose = 1;
+#else
     const char *rs = getenv("MKW_HIT_NOTIFICATIONS_RESEARCH");
     research = rs && *rs == '1';
     const char *mi = getenv("MKW_HIT_NOTIFICATIONS_MIRROR");
@@ -1062,6 +1111,7 @@ MKW_PLUGIN_EXPORT int mkw_plugin_init(const MkwPluginApi *runtime, uint32_t vers
     const char *d = getenv("MKW_HIT_NOTIFICATIONS_DEMO");
     demo = d ? atoi(d) : 0;
     if (demo < 0 || demo > 4) demo = 0;
+#endif
     const char *st = getenv("MKW_HIT_NOTIFICATIONS_STYLE");
     hybrid = !(st && !strcmp(st, "native"));
     api->on_game_loaded(loaded, NULL);

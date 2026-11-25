@@ -1,8 +1,9 @@
 # Builds and tests the plugin with the zig compiler that MKW Recomp installs (setup/zig).
 #   tools/build.ps1                  unit tests + build/mod/hit-notifications
 #   tools/build.ps1 -Install         also copies the mod into testinstall/mods (never the playable install)
+#   tools/build.ps1 -Dev             development switches (demo, mirror, research, log level 2)
 #   tools/build.ps1 -Zig PATH        another zig.exe
-param([switch]$Install, [string]$Zig = 'D:\Juegos\mkw-recomp\setup\zig\zig.exe')
+param([switch]$Install, [switch]$Dev, [string]$Zig = 'D:\Juegos\mkw-recomp\setup\zig\zig.exe')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $build = Join-Path $root 'build'
@@ -17,7 +18,8 @@ if ($LASTEXITCODE) { throw 'unit tests did not build' }
 if ($LASTEXITCODE) { throw 'unit tests failed' }
 
 $dll = Join-Path $mod 'plugin\hit-notifications.dll'
-& $Zig @common -shared -I "$root\include" -I "$root\src" "$root\src\hit_notifications.c" "$root\src\hn_events.c" -o $dll
+$defs = @(); if ($Dev) { $defs = @("-DHN_DEV") }
+& $Zig @common @defs -shared -I "$root\include" -I "$root\src" "$root\src\hit_notifications.c" "$root\src\hn_events.c" -o $dll
 if ($LASTEXITCODE) { throw 'plugin did not build' }
 Remove-Item -ErrorAction SilentlyContinue (Join-Path $mod 'plugin\*.pdb'), (Join-Path $mod 'plugin\*.lib')
 "built $dll"
