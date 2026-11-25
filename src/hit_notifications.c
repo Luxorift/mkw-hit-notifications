@@ -24,7 +24,7 @@
 #include "hn_events.h"
 #include "hn_sigs_180.h"
 
-#define HN_VERSION "1.0.0-rc.2"
+#define HN_VERSION "1.0.0-rc.3"
 
 static const MkwPluginApi *api;
 static uint64_t main_base;
@@ -440,6 +440,15 @@ typedef struct {
     uint64_t vc, vc_id, vc_hide[6];                   // Hit's video chat marker (drawn, unused in a race)
     uint64_t arrow, arrow_text, arrow_win;            // its name label (N_CrownState_00, T_Name_00, W_window_00)
     int arrow_set;                                    // the label holds the arrow glyph
+    // impact pops: the portrait leaves (P_CharaIcon_00/01) of [0] attacker, [1] victim, their layout translate and
+    // scale, and whether a pop left them changed
+    uint64_t pop_pane[2][2];
+    float pop_base[2][2][3];
+    int popped[2];
+    double pop_ref;            // the pair (t0) the pops below belong to
+    float pop_start[2];        // when each pop started (seconds from the pair's start), < 0 not yet
+    float pop_last[2];         // attacker portrait's last global scale and height, to see it settle
+    int pop_settle;            // frames it has stayed put
     // leaves faded by the plugin (index: LEAF_*), their layout alpha, the alpha shown now
     uint64_t leaf[LEAF_N];
     uint8_t leaf_base[LEAF_N];
@@ -596,6 +605,19 @@ static void panel_init(Panel *p)
     p->rest_ok = 0;
     p->root_w = pane_f(root, PANE_SIZE);
     p->root_h = pane_f(root, PANE_SIZE + 4);
+    for (int s = 0; s < 2; ++s) {
+        p->popped[s] = 0;
+        for (int k = 0; k < 2; ++k) {
+            uint64_t q = p->leaf[(s ? LEAF_V_ICON : LEAF_A_ICON) + k];
+            float sc = q ? pane_f(q, PANE_S) : 0;
+            p->pop_pane[s][k] = sc > 0.05f && sc < 8 ? q : 0;
+            if (p->pop_pane[s][k]) {
+                p->pop_base[s][k][0] = pane_f(q, PANE_T);
+                p->pop_base[s][k][1] = pane_f(q, PANE_T + 4);
+                p->pop_base[s][k][2] = sc;
+            }
+        }
+    }
     p->ready = 1;
     api->log("hit-notifications: panel %d hybrid ready (HUD %.0fx%.0f)", p->player, p->root_w, p->root_h);
     if (DEV_LOG(1)) {
@@ -1014,6 +1036,57 @@ static void notice_update(MkwCpu *c, int toma)
 // The two controls' bodies (N_InOut_03, N_InOut_01) fade in and out with their own In and Out animations, which differ
 // in length and delay between the controls. With their "influenced alpha" flag (+0x58 bit 1) off, the plugin's staged
 // fade of the leaves alone decides what is seen; the scales still animate and are matched by the placement.
+// Impact: once the pair is in (attacker, arrow, victim, header), the attacker's portrait gives a short damped pop with a
+// slight horizontal shake, then the victim's, so it reads "A hits B". Only the portrait leaves move: the placement
+// references (N_CharaIcon_00), names and arrow stay put. Applied after the control's own animation, every frame of the
+// pop; the layout values come back exactly when it ends. Smaller in split screen.
+#define T_POP 0.24f
+// The attacker pops once the pair is fully in (T_POP_MIN) and its portrait has settled after the Damaged part's own In
+// bounce (same placement two frames running; at low frame rates this takes longer), at the latest at T_POP_MAX; the
+// victim follows T_POP_GAP later.
+#define T_POP_MIN 0.50f
+#define T_POP_MAX 1.00f
+#define T_POP_GAP 0.14f
+static void impact_pop(Panel *p, int toma)
+{
+    int side = toma;   // the Hit control holds the victim, the Damaged one the attacker
+    double t = p->t0 >= 0 ? now_s() - p->t0 : -1;
+    if (p->pop_ref != p->t0) {   // a new pair (or none): nothing started yet
+        p->pop_ref = p->t0;
+        p->pop_start[0] = p->pop_start[1] = -1;
+        p->pop_settle = 0;
+    }
+    if (side == 0 && p->pop_start[0] < 0 && t >= T_POP_MIN) {
+        Glb g;
+        if (glb_mtx(p->dmg_icon, &g)) {
+            int still = fabsf(g.s - p->pop_last[0]) < 0.005f && fabsf(g.y - p->pop_last[1]) < 0.5f;
+            p->pop_settle = still ? p->pop_settle + 1 : 0;
+            p->pop_last[0] = g.s; p->pop_last[1] = g.y;
+        }
+        if (p->pop_settle >= 2 || t >= T_POP_MAX) p->pop_start[0] = (float)t;
+    }
+    if (side == 1 && p->pop_start[1] < 0 && p->pop_start[0] >= 0 && t >= p->pop_start[0] + T_POP_GAP)
+        p->pop_start[1] = (float)t;
+    float u = p->pop_start[side] >= 0 ? (float)((t - p->pop_start[side]) / T_POP) : -1;
+    int on = t >= 0 && u >= 0 && u < 1;
+    if (!on && !p->popped[side]) return;
+    int small = p->root_w < 1900 || p->root_h < 1000;
+    float k = on ? sinf(u * 3.14159265f * 2.5f) * (1 - u) : 0;   // two rebounds, dying out
+    float amp_s = small ? 0.08f : 0.12f, amp_x = small ? 2.5f : 4.0f;
+    for (int n = 0; n < 2; ++n) {
+        uint64_t q = p->pop_pane[side][n];
+        if (!q) continue;
+        const float *b = p->pop_base[side][n];
+        float sc = b[2] * (1 + amp_s * (k > 0 ? k : 0.5f * k));
+        pane_scale(q, sc, sc);
+        pane_xy(q, b[0] + amp_x * sinf(u * 3.14159265f * 4) * (1 - u) * (on ? 1 : 0), b[1]);
+        if (DEV_LOG(0) && n == 0)
+            api->log("pop side %d u %.2f t %.3f set s %.3f x %.1f | glb s %.3f (%.1f,%.1f) base (%.1f,%.1f) %.3f size %.0f",
+                     side, u, t, sc, pane_f(q, PANE_T), gsc(q), gx(q), gy(q), b[0], b[1], b[2], pane_f(q, PANE_SIZE));
+    }
+    p->popped[side] = on;
+}
+
 static void notice_post(MkwCpu *c, int toma)
 {
     uint64_t ctrl = c->x[0];
@@ -1022,6 +1095,7 @@ static void notice_post(MkwCpu *c, int toma)
     if (!p || p->ready != 1) return;
     uint64_t body = toma ? p->hit_inout : p->dmg_inout;
     if (body) wr8(body + PANE_FLAG, (uint8_t)(rd8(body + PANE_FLAG) & ~0x02));
+    impact_pop(p, toma);
 }
 
 static void toma_update(MkwCpu *c)

@@ -1,3 +1,9 @@
+1.0.0-rc.3
+- Impact emphasis: once the pair is in, the attacker's portrait gives a short pop,
+  then the victim's, so it reads "A hits B" (smaller in split screen). /
+  Énfasis del golpe: con el par ya visible, un breve rebote del retrato del
+  atacante y después del de la víctima (más suave en pantalla dividida).
+
 1.0.0-rc.2
 - Split screen: arrow and staged fade work in every panel; notices are readable
   and placed under the item slots in the mirrored right-hand panels (3 and 4
