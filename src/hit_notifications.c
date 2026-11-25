@@ -24,7 +24,7 @@
 #include "hn_events.h"
 #include "hn_sigs_180.h"
 
-#define HN_VERSION "1.0.0-rc.1"
+#define HN_VERSION "1.0.0-rc.2"
 
 static const MkwPluginApi *api;
 static uint64_t main_base;
@@ -509,6 +509,11 @@ static Panel *panel_for(MkwCpu *c, uint64_t ctrl, int toma)
 static void panel_init(Panel *p)
 {
     p->ready = -1;
+    // nothing of an earlier HUD is kept: no pane, no pair on screen, no arrow text
+    memset(p->part, 0, sizeof p->part);
+    p->arrow = 0; p->arrow_set = 0;
+    p->t0 = -1; p->arming = 0; p->rest_ok = 0;
+    p->mode = MODE_NONE; p->secondary = -1; p->shown[0] = p->shown[1] = -1;
     if (!hybrid) return;
     uint64_t dmg = ptr_at(ptr_at(p->ctrl[0] + CTRL_ROOT_WRAPPER) + WRAPPER_PANE);
     uint64_t hit = ptr_at(ptr_at(p->ctrl[1] + CTRL_ROOT_WRAPPER) + WRAPPER_PANE);
@@ -908,6 +913,11 @@ static void notice_update(MkwCpu *c, int toma)
     uint64_t part = ptr_at(ptr_at(ctrl + CTRL_LAYOUT) + LAYOUT_PART);
     if (!part || rd8(part + PART_ACTIVE) != 1) return;
     Panel *p = panel_for(c, ctrl, toma);
+    // a HUD built again at the same address (another race, another mode): its panes are new, so the panel is too
+    if (p->ready && p->part[toma] && p->part[toma] != ptr_at(ptr_at(ctrl + CTRL_ROOT_WRAPPER) + WRAPPER_PANE)) {
+        if (verbose) api->log("hit-notifications: panel %d has a new HUD", p->player);
+        p->ready = 0;
+    }
     if (!p->ready && p->ctrl[0] && p->ctrl[1]) panel_init(p);
 
     // 1. outside a battle the plugin is the source of the notices
