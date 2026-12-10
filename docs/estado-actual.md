@@ -115,3 +115,30 @@ Detalle técnico: `docs/viabilidad.md`, `docs/fase-a.md`, `docs/fase-c.md`. No r
 
 - Icono del objeto responsable del golpe.
 - Calamar y Kamek (ver arriba).
+
+## Retratos tras cambio de atuendo (fix/retratos-dinamicos, en curso)
+
+Reproducido manualmente por el usuario en 1.9.0 (capturas 51-54, 15:24-15:25; log `runs/manual-comida1.log`).
+
+Evidencia del log (traza `shown`):
+- 15:23:14: la comida cambia solo el hash `+0x58` del corredor 0 (a9b5a0e1 -> 286b5231); `+0x68`/`+0x88` siguen igual.
+- Desde entonces, cada vez que un control muestra al corredor 0, el nombre es correcto ("Rosalina") pero el retrato es
+  el que tenía ese control en el aviso anterior: Rey Boo (AY 15:23:42 -> TOMA 15:24:03), Bebé Rosalina (TOMA 15:24:34 ->
+  AY 15:24:42), Luigi (AY 15:24:42 -> TOMA 15:25:13). Los demás corredores se ven bien. No es "TOMA reutiliza AY": cada
+  control conserva su propia textura anterior.
+- La lista de corredores y la copia del aviso (helper+0x2b0) tienen la apariencia nueva: el fallo está en el enlace de
+  la textura.
+
+Mecanismo (dinámico, `runs/mat1`, build dev con traza `tex`):
+- El material de `P_CharaIcon_00` guarda en `+0x78` el puntero a la textura enlazada; cambia con cada corredor.
+- Las texturas son objetos de 0xd0 bytes en una tabla, con nombre en `+0x20`:
+  `CommonCharaIcon_Driver_<personaje><atuendo>_00` (140x140). El retrato se resuelve por nombre de variante.
+- Hipótesis (sin confirmar): la variante nueva no está en la tabla que usa el aviso, la búsqueda falla y el material
+  no se toca -> textura residual. El minimapa (`UIControlMapCharaIcon`) sí muestra la variante nueva.
+- El setter del helper (1.9.0 main+0x24ca470) no enlaza textura: solo copia la entrada y fija fotogramas de las
+  animaciones Color/OnlineColor. Aún falta localizar el código que escribe material+0x78.
+
+Siguiente paso: reproducir con comida real (VS, objetos solo comida, `drive.ps1` pulsa L; avisos demo) y registrar
+`tex` del corredor 0 antes/después; comparar con la textura del icono del minimapa del mismo corredor. Corrección
+prevista: enlazar la textura de la variante vigente (la misma que usa el minimapa) cuando la nativa no se resuelva.
+Pendiente también: 1.0.1-rc.1, validación 2-4J, filtro de equipos, Selector 1.1.2; perfil 1.8.0 pendiente de revalidar.

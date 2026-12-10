@@ -1261,6 +1261,14 @@ static void notice_post(MkwCpu *c, int toma)
                      a ? rd8(a + PANE_FLAG) : 0, a ? rd8(a + PANE_ALPHA) : 0, p->leaf_base[k0],
                      (unsigned long long)(a && mapped(a + 0xd8, 8) ? rd64(a + 0xd8) : 0), b ? rd8(b + PANE_FLAG) : 0, b ? rd8(b + PANE_ALPHA) : 0,
                      p->leaf_base[k0 + 1], (unsigned long long)(b && mapped(b + 0xd8, 8) ? rd64(b + 0xd8) : 0));
+            uint64_t m = a && mapped(a + 0xd8, 8) ? rd64(a + 0xd8) : 0;
+            if (m && mapped(m + 0x78, 8)) {   // the portrait's bound texture (material +0x78) and its name
+                uint64_t tx = rd64(m + 0x78);
+                char tn[64] = {0};
+                if (tx && mapped(tx + 0x20, 64)) memcpy(tn, mkw_guest_ptr(tx + 0x20), 63);
+                api->log("tex %s racer %d: %llx '%s'", toma ? "TOMA" : "AY", rd32(ctrl + (toma ? HIT_VICTIM : DMG_ATTACKER)),
+                         (unsigned long long)tx, tn);
+            }
         }
     }
 #endif
