@@ -1,9 +1,9 @@
 # Starts the isolated test install (testinstall/) with --play, logs to runs/<Name>.log, kills it after KillAfter s.
 # Never points at the user's playable install.
-param([string]$Name = 'run', [int]$KillAfter = 120, [string[]]$Set = @(), [string]$Mods = '')
+param([string]$Name = 'run', [int]$KillAfter = 120, [string[]]$Set = @(), [string]$Mods = '', [string]$Game = 'testinstall')   # -Game testinstall-180: the 1.8.0 copy
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
-$game = Join-Path $root 'testinstall'
+$game = Join-Path $root $Game
 if (-not (Test-Path (Join-Path $game 'mkw.exe'))) { throw "no test install at $game" }
 if ($game -like 'D:\Juegos*') { throw 'refusing to run the playable install' }
 $runs = Join-Path $root 'runs'

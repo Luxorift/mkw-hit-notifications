@@ -1,6 +1,7 @@
 // Hit Notifications Everywhere: the native battle notices "¡TOMA!" and "¡AY!" in every race mode.
-// MKW Recomp plugin (API 1+). Mario Kart World 1.8.0 only; every code word and vtable slot it relies on is checked
-// before a hook is installed, and the plugin stays inert (with a notice) when anything differs.
+// MKW Recomp plugin (API 1+). Mario Kart World 1.8.0 and 1.9.0, one profile of offsets each; every code word and
+// vtable slot it relies on is checked before a hook is installed, and the plugin stays inert (with a notice) when
+// the game version is another or anything differs. Offsets in comments are those of 1.8.0.
 //
 // How it works (see docs/viabilidad.md):
 // - The kart update (virtual, main+0x1dede0) runs for every kart in every mode. After it, the kart's reaction
@@ -23,8 +24,33 @@
 #include "mkw_plugin.h"
 #include "hn_events.h"
 #include "hn_sigs_180.h"
+#include "hn_sigs_190.h"
 
 #define HN_VERSION "1.0.0"
+
+// ---- per game version: the functions the plugin hooks or calls (main module offsets), and their signatures. The
+// struct offsets below are the same in both versions: the signature windows include the code that uses them.
+typedef struct {
+    const char *game;
+    const HnCodeWord *code; size_t ncode;
+    const HnSlot *slots; size_t nslots;
+    uint32_t kart_update, hit_calc, dmg_calc, battle_balloon, battle_coin, item_msg;
+    uint32_t panel_racer, set_text, state_change, racer_list_handle, racer_list, racer_team, msg_int1, msg_int2;
+    uint32_t gesso_slot, gesso_calc;   // Blooper research (HN_EXPERIMENTAL_BLOOPER), 1.8.0 only
+} HnProfile;
+#define HN_N(a) (sizeof (a) / sizeof (a)[0])
+static const HnProfile profiles[] = {
+    {"1.8.0", hn_code_180, HN_N(hn_code_180), hn_slots_180, HN_N(hn_slots_180),
+     0x1dede0, 0x3689b0, 0x4f7d90, 0x23b6230, 0x23b7ef0, 0xa7fb80,
+     0x4e9e60, 0x3ea8c0, 0x584ac0, 0x8974a0, 0xc75dc0, 0x8f8b10, 0x773010, 0x774b40,
+     0x35a4a50, 0x209f040},
+    {"1.9.0", hn_code_190, HN_N(hn_code_190), hn_slots_190, HN_N(hn_slots_190),
+     0x1e8e70, 0x434130, 0xc2b90, 0x23e4470, 0x23e6130, 0xaecd30,
+     0x4d02c0, 0x5ecd00, 0x2d1a10, 0xbf350, 0xc3c9d0, 0x8e57d0, 0x77c210, 0x77de50,
+     0, 0},
+};
+static const HnProfile *prof;
+#define FN(f) (main_base + prof->f)
 
 static const MkwPluginApi *api;
 static uint64_t main_base;
@@ -55,15 +81,13 @@ static atomic_ullong battle_seen_ms;   // last time a battle rule updated
 static int in_battle(uint64_t now) { return now - atomic_load(&battle_seen_ms) < 1000; }
 
 
-// ---- game layout (Mario Kart World 1.8.0)
+// ---- game layout (Mario Kart World 1.8.0 and 1.9.0)
 enum {
     KART_OF_UPDATER = 0x48, SIM_HOLDER = 0x88, SIM = 0x160, SIM_OWNER = 0x10, SIM_KART = 0x18, OWNER_RACER = 0x10,
     KART_REACTION = 0x150, VM_ACTION = 0x158, ACTION_INK = 0x1ac, REACTION_TYPE = 0x20, REACTION_ATTACKER = 0x28,
     CTRL_LAYOUT = 0x48, LAYOUT_PART = 8, PART_ACTIVE = 0x4c, CTRL_PANEL_PLAYER_SLOT = 0x98,
     HIT_VICTIM = 0x278, HIT_PENDING = 0x27c, HIT_ATTACKER = 0x280,
     DMG_ATTACKER = 0x280, DMG_PENDING = 0x284, DMG_VICTIM = 0x288,
-    FN_PANEL_RACER = 0x4e9e60, FN_SET_TEXT = 0x3ea8c0, FN_STATE_CHANGE = 0x584ac0, FN_RACER_LIST_HANDLE = 0x8974a0, FN_RACER_LIST = 0xc75dc0,
-    FN_RACER_TEAM = 0x8f8b10,
 };
 
 // ---- development only (MKW_HIT_NOTIFICATIONS_DEMO=1): a made-up hit every few seconds, alternating "¡TOMA!" and
@@ -107,13 +131,27 @@ static atomic_int thunder_user = -1;
 static atomic_ullong thunder_ms;
 static int research;
 
+// Game code the plugin calls writes its results to guest memory only: never to the plugin's own (host) stack, which
+// MKW Recomp 0.1.24 no longer lets guest code write. Out-parameters and strings go to scratch space taken from the
+// guest stack for the length of one call: the stack pointer moves down by the scratch size (16-byte aligned), so the
+// callee's own frame lies below it, and comes back afterwards.
+static uint64_t scratch_take(MkwCpu *c, size_t n, uint64_t *saved_sp)
+{
+    *saved_sp = c->sp;
+    c->sp = (c->sp - ((n + 15) & ~(uint64_t)15)) & ~(uint64_t)15;
+    return c->sp;
+}
+
 static int msg_ints(MkwCpu *c, uint64_t msg, int n, int32_t *out)
 {
-    uint64_t saved[8];
+    uint64_t saved[8], sp;
     memcpy(saved, c->x, sizeof saved);
-    out[0] = out[1] = -1;
-    int ok = n == 1 ? (int)(api->call(c, main_base + 0x773010, 2, msg, (uint64_t)(uintptr_t)&out[0]) & 1)
-                    : (int)(api->call(c, main_base + 0x774b40, 3, msg, (uint64_t)(uintptr_t)&out[0], (uint64_t)(uintptr_t)&out[1]) & 1);
+    uint64_t g = scratch_take(c, 8, &sp);
+    wr32(g, -1); wr32(g + 4, -1);
+    int ok = n == 1 ? (int)(api->call(c, FN(msg_int1), 2, msg, g) & 1)
+                    : (int)(api->call(c, FN(msg_int2), 3, msg, g, g + 4) & 1);
+    out[0] = rd32(g); out[1] = n == 1 ? -1 : rd32(g + 4);
+    c->sp = sp;
     memcpy(c->x, saved, sizeof saved);
     return ok;
 }
@@ -174,15 +212,10 @@ static void item_msg(MkwCpu *c)
     }
     if (research && readable(msg) && !(msg & 3)) {
         uint32_t hash = (uint32_t)rd32(msg + 4);
-        int32_t one = -7, two[2] = {-7, -7};
-        uint64_t saved[8];
-        memcpy(saved, c->x, sizeof saved);
-        int ok1 = (int)(api->call(c, main_base + 0x773010, 2, msg, (uint64_t)(uintptr_t)&one) & 1);
-        memcpy(c->x, saved, sizeof saved);
-        int ok2 = (int)(api->call(c, main_base + 0x774b40, 3, msg, (uint64_t)(uintptr_t)&two[0], (uint64_t)(uintptr_t)&two[1]) & 1);
-        memcpy(c->x, saved, sizeof saved);
+        int32_t one[2], two[2];
+        int ok1 = msg_ints(c, msg, 1, one), ok2 = msg_ints(c, msg, 2, two);
         api->log("research item msg %08x self=%llx kart=%llx one=%d:%d two=%d:%d,%d", hash, (unsigned long long)self,
-                 (unsigned long long)ptr_at(self + 0x38), ok1, one, ok2, two[0], two[1]);
+                 (unsigned long long)ptr_at(self + 0x38), ok1, one[0], ok2, two[0], two[1]);
     }
     api->call_original(c);
 }
@@ -492,7 +525,7 @@ static int32_t player_racer(MkwCpu *c, int32_t player)
 {
     uint64_t saved[8];
     memcpy(saved, c->x, sizeof saved);
-    uint64_t racer = api->call(c, main_base + FN_PANEL_RACER, 3, (uint64_t)0, (uint64_t)(uint32_t)player, (uint64_t)0);
+    uint64_t racer = api->call(c, FN(panel_racer), 3, (uint64_t)0, (uint64_t)(uint32_t)player, (uint64_t)0);
     memcpy(c->x, saved, sizeof saved);
     if (!readable(racer) || (racer & 3)) return -1;
     return rd32(racer);
@@ -898,7 +931,7 @@ static void set_pending(MkwCpu *c, uint64_t ctrl, int toma, int32_t shown, int32
     if (rd32(sm + 8) != 1) {
         uint64_t saved[8];
         memcpy(saved, c->x, sizeof saved);
-        api->call(c, main_base + FN_STATE_CHANGE, 2, sm, (uint64_t)1);
+        api->call(c, FN(state_change), 2, sm, (uint64_t)1);
         memcpy(c->x, saved, sizeof saved);
     }
     if (rd32(sm + 8) == 1 && rd32(sm + 12) < 30) wr32(sm + 12, 30);
@@ -920,14 +953,17 @@ static void set_pending(MkwCpu *c, uint64_t ctrl, int toma, int32_t shown, int32
 static int32_t racer_team(MkwCpu *c, uint64_t ctrl, int32_t racer)
 {
     if (racer < 0) return -1;
-    uint64_t saved[8];
+    uint64_t saved[8], sp;
     memcpy(saved, c->x, sizeof saved);
-    int32_t handle = (int32_t)api->call(c, main_base + FN_RACER_LIST_HANDLE, 1, ctrl);
-    uint64_t list = api->call(c, main_base + FN_RACER_LIST, 1, (uint64_t)(uintptr_t)&handle);
+    int32_t handle = (int32_t)api->call(c, FN(racer_list_handle), 1, ctrl);
+    uint64_t g = scratch_take(c, 4, &sp);
+    wr32(g, handle);
+    uint64_t list = api->call(c, FN(racer_list), 1, g);
+    c->sp = sp;
     int32_t team = -1;
     if (readable(list) && !(list & 7) && racer < rd32(list + 8)) {
         uint64_t entry = rd64(list + 0x10) + (uint64_t)racer * 0xd8;
-        if (readable(entry)) team = (int32_t)api->call(c, main_base + FN_RACER_TEAM, 1, entry);
+        if (readable(entry)) team = (int32_t)api->call(c, FN(racer_team), 1, entry);
     }
     memcpy(c->x, saved, sizeof saved);
     return team;
@@ -1002,10 +1038,12 @@ static void notice_update(MkwCpu *c, int toma)
     }
     // 3. the arrow glyph, once per HUD (a guest call)
     if (p->arrow && !p->arrow_set) {
-        static const uint16_t glyph[] = {0x2192, 0};   // →
-        uint64_t saved[8];
+        uint64_t saved[8], sp;
         memcpy(saved, c->x, sizeof saved);
-        api->call(c, main_base + FN_SET_TEXT, 3, p->arrow_text, (uint64_t)0xffffffffu, (uint64_t)(uintptr_t)glyph);
+        uint64_t g = scratch_take(c, 4, &sp);
+        wr32(g, 0x2192);   // "→", NUL-terminated UTF-16
+        api->call(c, FN(set_text), 3, p->arrow_text, (uint64_t)0xffffffffu, g);
+        c->sp = sp;
         memcpy(c->x, saved, sizeof saved);
         p->arrow_set = 1;
     }
@@ -1130,26 +1168,26 @@ static int mapped(uint64_t a, size_t n)
 
 static int verify(void)
 {
-    for (size_t i = 0; i < sizeof hn_code_180 / sizeof hn_code_180[0]; ++i) {
+    for (size_t i = 0; i < prof->ncode; ++i) {
         uint32_t w;
-        if (!mapped(main_base + hn_code_180[i].offset, 4)) {
-            api->log("hit-notifications: main+%x is not readable", hn_code_180[i].offset);
+        uint32_t off = prof->code[i].offset;
+        if (!mapped(main_base + off, 4)) {
+            api->log("hit-notifications: main+%x is not readable", off);
             return 0;
         }
-        memcpy(&w, mkw_guest_ptr(main_base + hn_code_180[i].offset), 4);
+        memcpy(&w, mkw_guest_ptr(main_base + off), 4);
 #ifdef HN_TEST_OTHER_BUILD   // test only: behave as on a game build whose code differs
         w ^= 1;
 #endif
-        if (w != hn_code_180[i].word) {
-            api->log("hit-notifications: code differs at main+%x (%08x, expected %08x)", hn_code_180[i].offset, w,
-                     hn_code_180[i].word);
+        if (w != prof->code[i].word) {
+            api->log("hit-notifications: code differs at main+%x (%08x, expected %08x)", off, w, prof->code[i].word);
             return 0;
         }
     }
-    for (size_t i = 0; i < sizeof hn_slots_180 / sizeof hn_slots_180[0]; ++i) {
-        if (!mapped(main_base + hn_slots_180[i].slot, 8)) return 0;
-        if (rd64(main_base + hn_slots_180[i].slot) != main_base + hn_slots_180[i].target) {
-            api->log("hit-notifications: vtable slot main+%x differs", hn_slots_180[i].slot);
+    for (size_t i = 0; i < prof->nslots; ++i) {
+        if (!mapped(main_base + prof->slots[i].slot, 8)) return 0;
+        if (rd64(main_base + prof->slots[i].slot) != main_base + prof->slots[i].target) {
+            api->log("hit-notifications: vtable slot main+%x differs", prof->slots[i].slot);
             return 0;
         }
     }
@@ -1164,9 +1202,9 @@ static void loaded(void *user)
         api->notice("Hit Notifications: this game build is not supported. The mod is off.", 10);
         return;
     }
-    static const struct { uint32_t fn; MkwGuestFn hook; } hooks[] = {
-        {0x1dede0, kart_update}, {0x3689b0, toma_update}, {0x4f7d90, ay_update},
-        {0x23b6230, battle_rule_update}, {0x23b7ef0, battle_rule_update},
+    const struct { uint32_t fn; MkwGuestFn hook; } hooks[] = {
+        {prof->kart_update, kart_update}, {prof->hit_calc, toma_update}, {prof->dmg_calc, ay_update},
+        {prof->battle_balloon, battle_rule_update}, {prof->battle_coin, battle_rule_update},
     };
     for (size_t i = 0; i < sizeof hooks / sizeof hooks[0]; ++i) {
         if (!api->override_address(main_base + hooks[i].fn, hooks[i].hook)) {
@@ -1177,15 +1215,14 @@ static void loaded(void *user)
         }
     }
 #ifdef HN_EXPERIMENTAL_BLOOPER
-    if (rd64(main_base + 0x35a4a50) != main_base + 0x209f040 || !api->override_address(main_base + 0x209f040, gesso_calc))
+    if (!prof->gesso_slot || rd64(FN(gesso_slot)) != FN(gesso_calc) || !api->override_address(FN(gesso_calc), gesso_calc))
         api->log("hit-notifications: Blooper actor unavailable (ink not attributed)");
 #endif
-    if (!api->override_address(main_base + 0xa7fb80, item_msg))
+    if (!api->override_address(FN(item_msg), item_msg))
         api->log("hit-notifications: item messages unavailable (lightning and Boo not attributed)");
     api->log("hit-notifications %s: active for Mario Kart World %s (mkw-recomp %s)", HN_VERSION, api->game_version,
              api->port_version);
 }
-
 #ifdef HN_DEV
 // development only (MKW_HIT_NOTIFICATIONS_MIRROR=1): players 2 to 4 press what player 1 presses, so one scripted
 // controller drives a split-screen test
@@ -1205,8 +1242,11 @@ MKW_PLUGIN_EXPORT int mkw_plugin_init(const MkwPluginApi *runtime, uint32_t vers
         *message = "Hit Notifications needs a newer MKW Recomp.";
         return 1;
     }
-    if (!runtime->game_version || strcmp(runtime->game_version, "1.8.0")) {
-        *message = "Hit Notifications needs Mario Kart World 1.8.0.";
+    prof = NULL;
+    for (size_t i = 0; runtime->game_version && i < HN_N(profiles); ++i)
+        if (!strcmp(runtime->game_version, profiles[i].game)) prof = &profiles[i];
+    if (!prof) {
+        *message = "Hit Notifications needs Mario Kart World 1.8.0 or 1.9.0.";
         return 1;
     }
     api = runtime;
