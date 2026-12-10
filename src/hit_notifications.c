@@ -131,13 +131,27 @@ static atomic_int thunder_user = -1;
 static atomic_ullong thunder_ms;
 static int research;
 
+// Game code the plugin calls writes its results to guest memory only: never to the plugin's own (host) stack, which
+// MKW Recomp 0.1.24 no longer lets guest code write. Out-parameters and strings go to scratch space taken from the
+// guest stack for the length of one call: the stack pointer moves down by the scratch size (16-byte aligned), so the
+// callee's own frame lies below it, and comes back afterwards.
+static uint64_t scratch_take(MkwCpu *c, size_t n, uint64_t *saved_sp)
+{
+    *saved_sp = c->sp;
+    c->sp = (c->sp - ((n + 15) & ~(uint64_t)15)) & ~(uint64_t)15;
+    return c->sp;
+}
+
 static int msg_ints(MkwCpu *c, uint64_t msg, int n, int32_t *out)
 {
-    uint64_t saved[8];
+    uint64_t saved[8], sp;
     memcpy(saved, c->x, sizeof saved);
-    out[0] = out[1] = -1;
-    int ok = n == 1 ? (int)(api->call(c, FN(msg_int1), 2, msg, (uint64_t)(uintptr_t)&out[0]) & 1)
-                    : (int)(api->call(c, FN(msg_int2), 3, msg, (uint64_t)(uintptr_t)&out[0], (uint64_t)(uintptr_t)&out[1]) & 1);
+    uint64_t g = scratch_take(c, 8, &sp);
+    wr32(g, -1); wr32(g + 4, -1);
+    int ok = n == 1 ? (int)(api->call(c, FN(msg_int1), 2, msg, g) & 1)
+                    : (int)(api->call(c, FN(msg_int2), 3, msg, g, g + 4) & 1);
+    out[0] = rd32(g); out[1] = n == 1 ? -1 : rd32(g + 4);
+    c->sp = sp;
     memcpy(c->x, saved, sizeof saved);
     return ok;
 }
@@ -198,15 +212,10 @@ static void item_msg(MkwCpu *c)
     }
     if (research && readable(msg) && !(msg & 3)) {
         uint32_t hash = (uint32_t)rd32(msg + 4);
-        int32_t one = -7, two[2] = {-7, -7};
-        uint64_t saved[8];
-        memcpy(saved, c->x, sizeof saved);
-        int ok1 = (int)(api->call(c, FN(msg_int1), 2, msg, (uint64_t)(uintptr_t)&one) & 1);
-        memcpy(c->x, saved, sizeof saved);
-        int ok2 = (int)(api->call(c, FN(msg_int2), 3, msg, (uint64_t)(uintptr_t)&two[0], (uint64_t)(uintptr_t)&two[1]) & 1);
-        memcpy(c->x, saved, sizeof saved);
+        int32_t one[2], two[2];
+        int ok1 = msg_ints(c, msg, 1, one), ok2 = msg_ints(c, msg, 2, two);
         api->log("research item msg %08x self=%llx kart=%llx one=%d:%d two=%d:%d,%d", hash, (unsigned long long)self,
-                 (unsigned long long)ptr_at(self + 0x38), ok1, one, ok2, two[0], two[1]);
+                 (unsigned long long)ptr_at(self + 0x38), ok1, one[0], ok2, two[0], two[1]);
     }
     api->call_original(c);
 }
@@ -944,10 +953,13 @@ static void set_pending(MkwCpu *c, uint64_t ctrl, int toma, int32_t shown, int32
 static int32_t racer_team(MkwCpu *c, uint64_t ctrl, int32_t racer)
 {
     if (racer < 0) return -1;
-    uint64_t saved[8];
+    uint64_t saved[8], sp;
     memcpy(saved, c->x, sizeof saved);
     int32_t handle = (int32_t)api->call(c, FN(racer_list_handle), 1, ctrl);
-    uint64_t list = api->call(c, FN(racer_list), 1, (uint64_t)(uintptr_t)&handle);
+    uint64_t g = scratch_take(c, 4, &sp);
+    wr32(g, handle);
+    uint64_t list = api->call(c, FN(racer_list), 1, g);
+    c->sp = sp;
     int32_t team = -1;
     if (readable(list) && !(list & 7) && racer < rd32(list + 8)) {
         uint64_t entry = rd64(list + 0x10) + (uint64_t)racer * 0xd8;
@@ -1026,10 +1038,12 @@ static void notice_update(MkwCpu *c, int toma)
     }
     // 3. the arrow glyph, once per HUD (a guest call)
     if (p->arrow && !p->arrow_set) {
-        static const uint16_t glyph[] = {0x2192, 0};   // →
-        uint64_t saved[8];
+        uint64_t saved[8], sp;
         memcpy(saved, c->x, sizeof saved);
-        api->call(c, FN(set_text), 3, p->arrow_text, (uint64_t)0xffffffffu, (uint64_t)(uintptr_t)glyph);
+        uint64_t g = scratch_take(c, 4, &sp);
+        wr32(g, 0x2192);   // "→", NUL-terminated UTF-16
+        api->call(c, FN(set_text), 3, p->arrow_text, (uint64_t)0xffffffffu, g);
+        c->sp = sp;
         memcpy(c->x, saved, sizeof saved);
         p->arrow_set = 1;
     }
