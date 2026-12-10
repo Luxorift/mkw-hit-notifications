@@ -969,10 +969,55 @@ static int32_t racer_team(MkwCpu *c, uint64_t ctrl, int32_t racer)
     return team;
 }
 
+#ifdef HN_DEV
+// research (MKW_HIT_NOTIFICATIONS_LOG=2): which words of the racer list entries change during a race (outfit changes by
+// food, Kamek), and what the portrait helper (ctrl+0x360, entry copy at +0x2b0) holds when a notice opens
+static uint32_t entry_snap[32][0xd8 / 4];
+static void entry_trace(MkwCpu *c, uint64_t ctrl, const char *why)
+{
+    uint64_t saved[8];
+    memcpy(saved, c->x, sizeof saved);
+    int32_t handle = (int32_t)api->call(c, main_base + FN_RACER_LIST_HANDLE, 1, ctrl);
+    uint64_t list = api->call(c, main_base + FN_RACER_LIST, 1, (uint64_t)(uintptr_t)&handle);
+    memcpy(c->x, saved, sizeof saved);
+    if (!readable(list) || (list & 7)) return;
+    int n = rd32(list + 8);
+    for (int r = 0; r < n && r < 32; ++r) {
+        uint64_t e = rd64(list + 0x10) + (uint64_t)r * 0xd8;
+        if (!readable(e)) continue;
+        char line[900]; size_t len = 0;
+        for (int w = 0x40 / 4; w < 0xd8 / 4; ++w) {
+            uint32_t v = (uint32_t)rd32(e + (uint64_t)w * 4);
+            if (v != entry_snap[r][w] && len < sizeof line - 40)
+                len += (size_t)snprintf(line + len, sizeof line - len, " +%02x:%x>%x", w * 4, entry_snap[r][w], v);
+            entry_snap[r][w] = v;
+        }
+        if (len) api->log("entry %s racer %d:%s", why, r, line);
+    }
+}
+static void helper_trace(uint64_t ctrl, int toma, int32_t shown)
+{
+    uint64_t h = ptr_at(ctrl + 0x360);
+    if (!readable(h)) { api->log("helper %s: none", toma ? "TOMA" : "AY"); return; }
+    uint64_t e = h + 0x2b0;
+    char name[24] = {0};
+    uint64_t s = ptr_at(e);
+    for (int i = 0; s && i < 23; ++i) { uint16_t ch = (uint16_t)(rd32(s + (uint64_t)i * 2) & 0xffff); if (!ch) break; name[i] = ch < 128 ? (char)ch : '?'; }
+    api->log("helper %s shown %d: name %s +50 %x +54 %x +58 %x +5c %x +60 %x +64 %x +68 %x", toma ? "TOMA" : "AY", shown,
+             name, rd32(e + 0x50), rd32(e + 0x54), rd32(e + 0x58), rd32(e + 0x5c), rd32(e + 0x60), rd32(e + 0x64), rd32(e + 0x68));
+}
+#endif
+
 static void notice_update(MkwCpu *c, int toma)
 {
     uint64_t ctrl = c->x[0];
     uint64_t now = GetTickCount64();
+#ifdef HN_DEV
+    if (DEV_LOG(1) && toma) {
+        static uint64_t next_snap;
+        if (now >= next_snap) { next_snap = now + 2000; entry_trace(c, ctrl, "change"); }
+    }
+#endif
     if (!readable(ctrl) || (ctrl & 7)) return;
     uint64_t part = ptr_at(ptr_at(ctrl + CTRL_LAYOUT) + LAYOUT_PART);
     if (!part || rd8(part + PART_ACTIVE) != 1) return;
@@ -1036,6 +1081,17 @@ static void notice_update(MkwCpu *c, int toma)
         p->shown[toma] = p->secondary_racer;
         p->secondary = -1;
     }
+#ifdef HN_DEV
+    if (DEV_LOG(1) && p->t0 >= 0) {   // what each half shows once the pair is in
+        static double traced[8][2];
+        int pi = (int)(p - panels);
+        if (traced[pi][toma] != p->t0 && now_s() - p->t0 > 0.6) {
+            traced[pi][toma] = p->t0;
+            helper_trace(ctrl, toma, rd32(ctrl + (toma ? HIT_VICTIM : DMG_ATTACKER)));
+            if (toma) entry_trace(c, ctrl, "at-notice");
+        }
+    }
+#endif
     // 3. the arrow glyph, once per HUD (a guest call)
     if (p->arrow && !p->arrow_set) {
         uint64_t saved[8], sp;
