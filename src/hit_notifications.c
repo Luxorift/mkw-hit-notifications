@@ -87,7 +87,7 @@ enum {
     KART_REACTION = 0x150, VM_ACTION = 0x158, ACTION_INK = 0x1ac, REACTION_TYPE = 0x20, REACTION_ATTACKER = 0x28,
     CTRL_LAYOUT = 0x48, LAYOUT_PART = 8, PART_ACTIVE = 0x4c, CTRL_PANEL_PLAYER_SLOT = 0x98,
     HIT_VICTIM = 0x278, HIT_PENDING = 0x27c, HIT_ATTACKER = 0x280,
-    DMG_ATTACKER = 0x280, DMG_PENDING = 0x284, DMG_VICTIM = 0x288,
+    DMG_ATTACKER = 0x280, DMG_PENDING = 0x284, DMG_VICTIM = 0x288, DMG_SHOWN_SET = 0x2c4,
 };
 
 // ---- development only (MKW_HIT_NOTIFICATIONS_DEMO=1): a made-up hit every few seconds, alternating "¡TOMA!" and
@@ -130,6 +130,9 @@ static struct { uint64_t comp; int32_t racer; int32_t boo_target; } comps[32];
 static atomic_int thunder_user = -1;
 static atomic_ullong thunder_ms;
 static int research;
+#ifdef HN_DEV
+static int no_shown_fix;   // MKW_HIT_NOTIFICATIONS_NO_SHOWN_FIX=1: reproduce the 1.9.0 racer-0 portrait (before/after)
+#endif
 
 // Game code the plugin calls writes its results to guest memory only: never to the plugin's own (host) stack, which
 // MKW Recomp 0.1.24 no longer lets guest code write. Out-parameters and strings go to scratch space taken from the
@@ -554,6 +557,18 @@ static Panel *panel_for(MkwCpu *c, uint64_t ctrl, int toma)
     return p;
 }
 
+#ifdef HN_DEV
+// research: a pane subtree with visibility, alpha and vtable (pictures, text boxes and plain panes differ)
+static void dump_tree(uint64_t p, int depth)
+{
+    if (!is_pane(p) || depth > 6) return;
+    api->log("tree %*s%.24s flags %02x alpha %u vt main+%llx", depth * 2, "", (const char *)mkw_guest_ptr(p + PANE_NAME),
+             rd8(p + PANE_FLAG), rd8(p + PANE_ALPHA), (unsigned long long)(rd64(p) - main_base));
+    uint64_t head = p + PANE_KIDS, node = rd64(head);
+    for (int n = 0; node != head && n < 64 && readable(node); ++n, node = rd64(node)) dump_tree(node - PANE_LINK, depth + 1);
+}
+#endif
+
 static void panel_init(Panel *p)
 {
     p->ready = -1;
@@ -653,6 +668,9 @@ static void panel_init(Panel *p)
     }
     p->ready = 1;
     api->log("hit-notifications: panel %d hybrid ready (HUD %.0fx%.0f)", p->player, p->root_w, p->root_h);
+#ifdef HN_DEV
+    if (DEV_LOG(1)) { dump_tree(p->vc, 0); dump_tree(p->hit_icon, 0); dump_tree(p->dmg_icon, 0); }
+#endif
     if (DEV_LOG(1)) {
         uint64_t w = ptr_at(p->ctrl[1] + 0x1c0), tbl = ptr_at(w + 0x10), fn = ptr_at(tbl + 0x478);
         api->log("settext: wrapper=%llx table=main+%llx fn=main+%llx", (unsigned long long)w,
@@ -943,6 +961,14 @@ static void set_pending(MkwCpu *c, uint64_t ctrl, int toma, int32_t shown, int32
     } else {
         wr32(ctrl + DMG_ATTACKER, shown);
         wr32(ctrl + DMG_VICTIM, checked);
+        // The Damaged In state of 1.9.0 (main+0x24b6278) reads its "racer shown" flag (+0x2c4) before setting it and,
+        // the first time, shows racer 0 instead of the attacker: the first notice of every HUD drew racer 0's
+        // portrait and name (player 1's in split screen). With the flag already set it always shows +0x280. In 1.8.0
+        // the same flag is set there unconditionally, so this changes nothing.
+#ifdef HN_DEV
+        if (!no_shown_fix)
+#endif
+        wr8(ctrl + DMG_SHOWN_SET, 1);
         atomic_thread_fence(memory_order_release);
         wr8(ctrl + DMG_PENDING, 1);
     }
@@ -950,9 +976,8 @@ static void set_pending(MkwCpu *c, uint64_t ctrl, int toma, int32_t shown, int32
 
 // Teams (what the game's battle notices check, main+0x23b692c): a control's racer list (0x8974a0, 0xc75dc0), entries
 // of 0xd8 bytes; 0x8f8b10 gives an entry's team, 0 outside team play.
-static int32_t racer_team(MkwCpu *c, uint64_t ctrl, int32_t racer)
+static uint64_t racer_list(MkwCpu *c, uint64_t ctrl)
 {
-    if (racer < 0) return -1;
     uint64_t saved[8], sp;
     memcpy(saved, c->x, sizeof saved);
     int32_t handle = (int32_t)api->call(c, FN(racer_list_handle), 1, ctrl);
@@ -960,8 +985,18 @@ static int32_t racer_team(MkwCpu *c, uint64_t ctrl, int32_t racer)
     wr32(g, handle);
     uint64_t list = api->call(c, FN(racer_list), 1, g);
     c->sp = sp;
+    memcpy(c->x, saved, sizeof saved);
+    return readable(list) && !(list & 7) ? list : 0;
+}
+
+static int32_t racer_team(MkwCpu *c, uint64_t ctrl, int32_t racer)
+{
+    if (racer < 0) return -1;
+    uint64_t list = racer_list(c, ctrl);
+    uint64_t saved[8];
+    memcpy(saved, c->x, sizeof saved);
     int32_t team = -1;
-    if (readable(list) && !(list & 7) && racer < rd32(list + 8)) {
+    if (list && racer < rd32(list + 8)) {
         uint64_t entry = rd64(list + 0x10) + (uint64_t)racer * 0xd8;
         if (readable(entry)) team = (int32_t)api->call(c, FN(racer_team), 1, entry);
     }
@@ -975,12 +1010,8 @@ static int32_t racer_team(MkwCpu *c, uint64_t ctrl, int32_t racer)
 static uint32_t entry_snap[32][0xd8 / 4];
 static void entry_trace(MkwCpu *c, uint64_t ctrl, const char *why)
 {
-    uint64_t saved[8];
-    memcpy(saved, c->x, sizeof saved);
-    int32_t handle = (int32_t)api->call(c, main_base + FN_RACER_LIST_HANDLE, 1, ctrl);
-    uint64_t list = api->call(c, main_base + FN_RACER_LIST, 1, (uint64_t)(uintptr_t)&handle);
-    memcpy(c->x, saved, sizeof saved);
-    if (!readable(list) || (list & 7)) return;
+    uint64_t list = racer_list(c, ctrl);
+    if (!list) return;
     int n = rd32(list + 8);
     for (int r = 0; r < n && r < 32; ++r) {
         uint64_t e = rd64(list + 0x10) + (uint64_t)r * 0xd8;
@@ -992,19 +1023,29 @@ static void entry_trace(MkwCpu *c, uint64_t ctrl, const char *why)
                 len += (size_t)snprintf(line + len, sizeof line - len, " +%02x:%x>%x", w * 4, entry_snap[r][w], v);
             entry_snap[r][w] = v;
         }
-        if (len) api->log("entry %s racer %d:%s", why, r, line);
+        if (len) {
+            SYSTEMTIME st;
+            GetLocalTime(&st);
+            api->log("entry %02d:%02d:%02d %s racer %d:%s", st.wHour, st.wMinute, st.wSecond, why, r, line);
+        }
     }
 }
+static int mapped(uint64_t a, size_t n);
 static void helper_trace(uint64_t ctrl, int toma, int32_t shown)
 {
     uint64_t h = ptr_at(ctrl + 0x360);
-    if (!readable(h)) { api->log("helper %s: none", toma ? "TOMA" : "AY"); return; }
+    if (!readable(h) || !mapped(h + 0x2b0, 0xe0) || !mapped(h + 0x388, 4)) {
+        api->log("helper %s: none", toma ? "TOMA" : "AY");
+        return;
+    }
     uint64_t e = h + 0x2b0;
     char name[24] = {0};
     uint64_t s = ptr_at(e);
+    if (s && !mapped(s, 48)) s = 0;
     for (int i = 0; s && i < 23; ++i) { uint16_t ch = (uint16_t)(rd32(s + (uint64_t)i * 2) & 0xffff); if (!ch) break; name[i] = ch < 128 ? (char)ch : '?'; }
-    api->log("helper %s shown %d: name %s +50 %x +54 %x +58 %x +5c %x +60 %x +64 %x +68 %x", toma ? "TOMA" : "AY", shown,
-             name, rd32(e + 0x50), rd32(e + 0x54), rd32(e + 0x58), rd32(e + 0x5c), rd32(e + 0x60), rd32(e + 0x64), rd32(e + 0x68));
+    api->log("helper %s shown %d: name %s +50 %x +54 %x +58 %x +5c %x +60 %x +64 %x +68 %x dirty %x h388 %x", toma ? "TOMA" : "AY",
+             shown, name, rd32(e + 0x50), rd32(e + 0x54), rd32(e + 0x58), rd32(e + 0x5c), rd32(e + 0x60), rd32(e + 0x64),
+             rd32(e + 0x68), rd32(e + 0xd4), rd32(h + 0x388) & 0xffff);
 }
 #endif
 
@@ -1189,6 +1230,40 @@ static void notice_post(MkwCpu *c, int toma)
     if (!p || p->ready != 1) return;
     uint64_t body = toma ? p->hit_inout : p->dmg_inout;
     if (body) wr8(body + PANE_FLAG, (uint8_t)(rd8(body + PANE_FLAG) & ~0x02));
+#ifdef HN_DEV
+    if (DEV_LOG(1) && p->t0 >= 0) {   // research: the portrait panes as the game left them after its own update
+        static double traced[8][2];
+        int pi = (int)(p - panels);
+        double t = now_s() - p->t0;
+        if (traced[pi][toma] != p->t0 && t > 0.7) {
+            traced[pi][toma] = p->t0;
+            int k0 = toma ? LEAF_V_ICON : LEAF_A_ICON;
+            uint64_t a = p->leaf[k0], b = p->leaf[k0 + 1];
+            {   // shown name and the shown racer's current entry (appearance hashes, transformed bit 0x80 of +0xd0)
+                int32_t r = rd32(ctrl + (toma ? HIT_VICTIM : DMG_ATTACKER));
+                uint64_t tn = toma ? p->hit_tname : p->dmg_tname, buf = tn ? ptr_at(tn + 0x200) : 0;
+                char nm[24] = {0};
+                for (int i = 0; buf && mapped(buf, 46) && i < 23; ++i) {
+                    uint16_t ch = (uint16_t)(rd32(buf + (uint64_t)i * 2) & 0xffff);
+                    if (!ch) break;
+                    nm[i] = ch < 128 ? (char)ch : '?';
+                }
+                uint64_t list = racer_list(c, ctrl), e = list && r >= 0 && r < rd32(list + 8) ? rd64(list + 0x10) + (uint64_t)r * 0xd8 : 0;
+                SYSTEMTIME st;
+                GetLocalTime(&st);
+                api->log("shown %02d:%02d:%02d %s panel %d racer %d game-used %d name '%s' entry +58 %x +68 %x +88 %x +d0 %x",
+                         st.wHour, st.wMinute, st.wSecond, toma ? "TOMA" : "AY", p->player, r,
+                         rd32(ctrl + (toma ? 0x2b8 : 0x2c0)), nm,
+                         e ? rd32(e + 0x58) : 0, e ? rd32(e + 0x68) : 0, e ? rd32(e + 0x88) : 0, e ? rd32(e + 0xd0) : 0);
+            }
+            api->log("icons %s panel %d racer %d: _00 flags %02x alpha %u base %u mat %llx | _01 flags %02x alpha %u base %u mat %llx",
+                     toma ? "TOMA" : "AY", p->player, rd32(ctrl + (toma ? HIT_VICTIM : DMG_ATTACKER)),
+                     a ? rd8(a + PANE_FLAG) : 0, a ? rd8(a + PANE_ALPHA) : 0, p->leaf_base[k0],
+                     (unsigned long long)(a && mapped(a + 0xd8, 8) ? rd64(a + 0xd8) : 0), b ? rd8(b + PANE_FLAG) : 0, b ? rd8(b + PANE_ALPHA) : 0,
+                     p->leaf_base[k0 + 1], (unsigned long long)(b && mapped(b + 0xd8, 8) ? rd64(b + 0xd8) : 0));
+        }
+    }
+#endif
     impact_pop(p, toma);
 }
 
@@ -1318,6 +1393,8 @@ MKW_PLUGIN_EXPORT int mkw_plugin_init(const MkwPluginApi *runtime, uint32_t vers
     const char *mi = getenv("MKW_HIT_NOTIFICATIONS_MIRROR");
     if (mi && *mi == '1' && runtime->size >= offsetof(MkwPluginApi, input_filter) + sizeof runtime->input_filter)
         api->input_filter(mirror_pad, NULL);
+    const char *nf = getenv("MKW_HIT_NOTIFICATIONS_NO_SHOWN_FIX");
+    no_shown_fix = nf && *nf == '1';
     const char *d = getenv("MKW_HIT_NOTIFICATIONS_DEMO");
     demo = d ? atoi(d) : 0;
     if (demo < 0 || demo > 4) demo = 0;
