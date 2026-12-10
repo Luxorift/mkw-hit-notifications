@@ -94,6 +94,23 @@ Detalle técnico: `docs/viabilidad.md`, `docs/fase-a.md`, `docs/fase-c.md`. No r
 - `archivo\capturas-finales\`: mosaicos de evidencia (1J, 2J, 3J, 4J, Batalla).
 - `work\main.img` se regenera con `tools/analysis/nsoimage.py`. `testinstall` se conserva como copia funcional.
 
+## Compatibilidad 1.9.0 (rama feat/compatibilidad-1.9.0, 2026-12-10)
+
+- Instalación principal: mkw-recomp 0.1.24 + juego 1.9.0 (build id f5d2aabb…). Copia de pruebas nueva `testinstall`
+  (1.9.0, sin partidas ni mods personales; perfil de pruebas reutilizado). La de 1.8.0 queda en `testinstall-180`,
+  pero ya no arranca partidas: su RomFS apunta a `Mario Kart World.nup`, que ya no existe.
+- Perfiles por versión en el plugin (`HnProfile`): 1.8.0 y 1.9.0; cualquier otra versión se rechaza al iniciar.
+  `src/hn_sigs_190.h` sale de `tools/analysis/sigs.py 190 tools/analysis/map-190.json`.
+- `tools/analysis/port.py` busca cada ventana de firma de 1.8.0 en la nueva build con los campos relativos al PC
+  enmascarados (confirma offsets de estructuras); ambiguos resueltos por vtables y puntos de llamada.
+- Cambios reales en 1.9.0: `onMessage` de objetos reescrito (0xaecd30, mismos hashes), handle de la lista de
+  corredores devirtualizado (0xbf350). Lo experimental del calamar no tiene perfil 1.9.0.
+- mkw-recomp 0.1.24 cierra el juego si el código del juego escribe en la pila del plugin: los parámetros de salida van
+  ahora a la pila del invitado (afecta a ambos perfiles).
+- Validación 1.9.0 con golpes reales: GP (v190-gp), VS (v190-vs, Boo atribuido), Supervivencia (v190-sv), Batalla 2J en
+  pantalla dividida (v190-b2, solo pares nativos). Plugin 0,5-0,73 ms/s, 30 fps. Driver Outfit Selector 1.1.2 activo a
+  la vez en 1.9.0.
+
 ## Futuro
 
 - Icono del objeto responsable del golpe.

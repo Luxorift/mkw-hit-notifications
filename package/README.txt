@@ -1,5 +1,5 @@
 Hit Notifications Everywhere
-1.0.0 · Mario Kart World 1.8.0 · MKW Recomp (Windows x64)
+1.0.0 · Mario Kart World 1.8.0 / 1.9.0 · MKW Recomp (Windows x64)
 
 Battle's "¡TOMA!" / "¡AY!" hit notices in every mode: VS Race, Grand Prix,
 Survival and Battle, single player and local split screen (2 to 4 players).
@@ -20,9 +20,9 @@ Mods or delete the mods\hit-notifications folder while the game is closed.
 Saves are not touched.
 
 Compatibility
-- Mario Kart World 1.8.0 only. On any other game version, or if the game code
+- Mario Kart World 1.8.0 and 1.9.0 (one profile each). On any other game version, or if the game code
   it needs differs, the mod stays off and shows a short notice.
-- MKW Recomp with plugin API 4 or newer. Tested on MKW Recomp 0.1.18.
+- MKW Recomp with plugin API 4 or newer. Tested on MKW Recomp 0.1.18 (game 1.8.0) and 0.1.24 (game 1.9.0).
 - Tested together with Driver Outfit Selector.
 - Local play with 1 to 4 players tested. LAN and online are untested.
 
