@@ -94,7 +94,67 @@ Detalle técnico: `docs/viabilidad.md`, `docs/fase-a.md`, `docs/fase-c.md`. No r
 - `archivo\capturas-finales\`: mosaicos de evidencia (1J, 2J, 3J, 4J, Batalla).
 - `work\main.img` se regenera con `tools/analysis/nsoimage.py`. `testinstall` se conserva como copia funcional.
 
+## Compatibilidad 1.9.0 (rama feat/compatibilidad-1.9.0, 2026-12-10)
+
+- Instalación principal: mkw-recomp 0.1.24 + juego 1.9.0 (build id f5d2aabb…). Copia de pruebas nueva `testinstall`
+  (1.9.0, sin partidas ni mods personales; perfil de pruebas reutilizado). La de 1.8.0 queda en `testinstall-180`,
+  pero ya no arranca partidas: su RomFS apunta a `Mario Kart World.nup`, que ya no existe.
+- Perfiles por versión en el plugin (`HnProfile`): 1.8.0 y 1.9.0; cualquier otra versión se rechaza al iniciar.
+  `src/hn_sigs_190.h` sale de `tools/analysis/sigs.py 190 tools/analysis/map-190.json`.
+- `tools/analysis/port.py` busca cada ventana de firma de 1.8.0 en la nueva build con los campos relativos al PC
+  enmascarados (confirma offsets de estructuras); ambiguos resueltos por vtables y puntos de llamada.
+- Cambios reales en 1.9.0: `onMessage` de objetos reescrito (0xaecd30, mismos hashes), handle de la lista de
+  corredores devirtualizado (0xbf350). Lo experimental del calamar no tiene perfil 1.9.0.
+- mkw-recomp 0.1.24 cierra el juego si el código del juego escribe en la pila del plugin: los parámetros de salida van
+  ahora a la pila del invitado (afecta a ambos perfiles).
+- Validación 1.9.0 con golpes reales: GP (v190-gp), VS (v190-vs, Boo atribuido), Supervivencia (v190-sv), Batalla 2J en
+  pantalla dividida (v190-b2, solo pares nativos). Plugin 0,5-0,73 ms/s, 30 fps. Driver Outfit Selector 1.1.2 activo a
+  la vez en 1.9.0.
+
 ## Futuro
 
 - Icono del objeto responsable del golpe.
 - Calamar y Kamek (ver arriba).
+
+## 1.0.1: retratos con la apariencia vigente (2026-12-11)
+
+Fallo (capturas 51-54 del usuario, `runs/manual-comida1.log`): tras comer, el nombre del corredor es correcto pero el
+retrato es el del aviso anterior de ese mismo control (Rey Boo, Bebé Rosalina, Luigi). No es «TOMA reutiliza AY»:
+cada control conserva su propia textura anterior.
+
+Causa (confirmada, `runs/food6.log`, `runs/food7.log`):
+- El retrato (`P_CharaIcon_00`) muestra la textura que su material guarda en `+0x78`: objetos de 0xd0 bytes (vtable
+  1.9.0 main+0x350fce8, 1.8.0 main+0x34ddcc0) con el nombre en `+0x20`, p. ej. `CommonCharaIcon_Driver_RosettaOffroad_00`.
+- Al empezar la carrera se cargan las texturas de las variantes en juego. La comida solo cambia el hash de apariencia
+  de la entrada (`+0x58`); el juego carga entonces la textura nueva (`CommonCharaIcon_Driver_RosettaCasual_00`), pero
+  la búsqueda del aviso no la encuentra y no toca `+0x78`: queda la textura del aviso anterior.
+- El minimapa usa otro juego de texturas (`MapIcon_*`), por eso se ve bien; no es reutilizable para el aviso.
+
+Corrección (`portrait_fix`, tras la actualización nativa de cada control):
+- Nombre exacto desde la tabla de diseño del juego (el árbol que lee main+0x4e20e0 en 1.9.0 / 0x4f3da0 en 1.8.0):
+  hash `+0x58` -> conjunto de diseño -> su ruta de recurso `Gyml/PartsDesignSetEx/Driver_<variante>_00` (buscada en
+  sus primeros 0x200 bytes, sin suponer desplazamiento) -> `CommonCharaIcon_Driver_<variante>_00`. En 1.9.0 `+0x148`
+  guarda el nombre suelto: si existe y no coincide, no se enlaza nada (13/13 coinciden en `runs/hash1.log`).
+- Búsqueda de la textura cargada con ese nombre exacto (vtable + nombre) alrededor de una textura de retrato ya vista
+  en el mismo HUD; solo si hay exactamente una. Se resuelve una vez por aviso y corredor (no cada fotograma); cada
+  fotograma solo se compara un puntero y, si difiere, se reescribe `+0x78`.
+- Si no se encuentra, se mantiene el enlace del juego. La semilla de búsqueda y la caché se reinician con cada HUD.
+- Firmas nuevas en `sigs.py` (árbol de diseño y vtable de texturas) para ambos perfiles.
+
+Evidencia:
+- `runs/fix1.log` (VS, solo comida, avisos demo): tras comer, el corredor 0 enlaza `RosettaCasual` en TOMA y en AY;
+  captura `runs/fix1/n1z.png`.
+- `runs/real2.log` (VS, golpes reales, verde/rojo/comida/Kamek): Kamek -> Goomba (Goomba -> Goomba, apariencias
+  idénticas), vuelta a Donkey Kong, AY y TOMA correctos (`runs/real2/p1z-p4z.png`). Corrección real: TOMA Wario, el
+  juego tenía `HeyhoRacing`.
+- `runs/mp4p.log` (4J, avisos demo, con Driver Outfit Selector): avisos en los paneles 0, 2 y 3; panel derecho 3
+  TOMA Lakitu corregido (el juego tenía Mario) (`runs/mp4p/q3z.png`); Mario -> Mario idénticos en el panel 2.
+
+- `runs/manual-rc1.log`: prueba manual del usuario con rc.1 (comió dos veces): sin fallos.
+- `runs/fix3.log` (nombre por ruta): 180 resoluciones, todas con textura; Kamek -> Topo Monty (`Totten`) del
+  jugador y de otro corredor a la vez; corrección real Pukupuku (el juego tenía WarioDiner).
+- 1.8.0 (`runs/v180fix.log`): el plugin arranca y pasa la comprobación de código con las firmas nuevas
+  (`testinstall-180`), pero no se puede jugar: el NUP de 1.8.0 ya no existe. Sin prueba en partida.
+
+Filtro de equipos no revalidado (no se toca). Publicado como 1.0.1 con aprobación del usuario.
+ZIP: `tools/package.ps1 -Version 1.0.1` -> `dist/hit-notifications-everywhere-1.0.1-world-1.8.0-1.9.0-win-x64.zip`.

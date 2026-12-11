@@ -1,5 +1,5 @@
 Hit Notifications Everywhere / Avisos de golpes en todos los modos
-1.0.0 · Mario Kart World 1.8.0 · MKW Recomp (Windows x64)
+1.0.1 · Mario Kart World 1.8.0 / 1.9.0 · MKW Recomp (Windows x64)
 
 Los avisos «¡TOMA!» / «¡AY!» de Batalla en todos los modos: Carrera VS,
 Grand Prix, Supervivencia y Batalla, en un jugador y en pantalla dividida
@@ -21,9 +21,9 @@ bórralo desde Mods o borra la carpeta mods\hit-notifications con el juego
 cerrado. No toca las partidas guardadas.
 
 Compatibilidad
-- Solo Mario Kart World 1.8.0. Con otra versión del juego, o si el código que
+- Mario Kart World 1.8.0 y 1.9.0 (un perfil para cada una). Con otra versión del juego, o si el código que
   necesita es distinto, el mod queda desactivado y muestra un aviso breve.
-- MKW Recomp con API de plugins 4 o posterior. Probado en MKW Recomp 0.1.18.
+- MKW Recomp con API de plugins 4 o posterior. Probado en MKW Recomp 0.1.18 (juego 1.8.0) y 0.1.24 (juego 1.9.0).
 - Probado junto con Driver Outfit Selector / Selector de atuendos.
 - Juego local de 1 a 4 jugadores probado. LAN y en línea sin probar.
 
