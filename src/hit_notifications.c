@@ -26,7 +26,7 @@
 #include "hn_sigs_180.h"
 #include "hn_sigs_190.h"
 
-#define HN_VERSION "1.0.1-rc.1"
+#define HN_VERSION "1.0.1"
 
 // ---- per game version: the functions the plugin hooks or calls (main module offsets), and their signatures. The
 // struct offsets below are the same in both versions: the signature windows include the code that uses them.
@@ -1021,17 +1021,35 @@ static uint64_t design_set(uint32_t hash)
     return 0;
 }
 
-// "CommonCharaIcon_" + the design set's name, or 0
+// a guest string of printable characters, NUL-terminated before `max`, or 0
+static const char *guest_str(uint64_t s, size_t max)
+{
+    if (!s || !mapped(s, max)) return 0;
+    const char *v = (const char *)mkw_guest_ptr(s);
+    size_t len = strnlen(v, max);
+    if (!len || len >= max) return 0;
+    for (size_t i = 0; i < len; ++i) if (v[i] < 33 || v[i] > 126) return 0;
+    return v;
+}
+
+// "CommonCharaIcon_" + the variant of the design set, or 0. The variant is the end of the set's own resource path
+// ("Gyml/PartsDesignSetEx/Driver_<variant>_00", found among its first fields, so no field offset is assumed); 1.9.0
+// also keeps the bare name at +0x148: when that is there it must agree, or nothing is bound.
 static int icon_name(uint32_t hash, char *out, size_t size)
 {
+    static const char dir[] = "Gyml/PartsDesignSetEx/";
     uint64_t set = design_set(hash);
-    uint64_t s = set && mapped(set + 0x148, 8) ? rd64(set + 0x148) : 0;
-    if (!s || !mapped(s, 48)) return 0;
-    const char *v = (const char *)mkw_guest_ptr(s);
-    if (strncmp(v, "Driver_", 7)) return 0;
-    size_t len = strnlen(v, 40);
-    if (len >= 40) return 0;
-    for (size_t i = 0; i < len; ++i) if (v[i] < 33 || v[i] > 126) return 0;
+    if (!set || (set & 7) || !mapped(set, 0x200)) return 0;
+    const char *v = 0;
+    for (int i = 0; i < 0x200 / 8; ++i) {
+        const char *s = guest_str(rd64(set + (uint64_t)i * 8), 80);
+        if (!s || strncmp(s, dir, sizeof dir - 1) || strncmp(s + sizeof dir - 1, "Driver_", 7)) continue;
+        if (v && strcmp(v, s + sizeof dir - 1)) return 0;   // two different paths: not the object we think
+        v = s + sizeof dir - 1;
+    }
+    if (!v || strlen(v) >= 40) return 0;
+    const char *n = guest_str(rd64(set + 0x148), 40);
+    if (n && !strncmp(n, "Driver_", 7) && strcmp(n, v)) return 0;
     return snprintf(out, size, "CommonCharaIcon_%s", v) < (int)size;
 }
 
@@ -1085,6 +1103,10 @@ static void portrait_fix(MkwCpu *c, Panel *p, uint64_t ctrl, int toma)
     if (w->name[0] && !w->tex && w->seed != p->icon_seed) {   // look in the icon area again only once more of it is known
         w->seed = p->icon_seed;
         w->tex = icon_find(w->seed, w->name);
+#ifdef HN_DEV
+        if (DEV_LOG(1)) api->log("portrait: %s racer %d resolves %s -> %llx", toma ? "TOMA" : "AY", r, w->name,
+                                 (unsigned long long)w->tex);
+#endif
         if (verbose && !w->tex && w->seed)
             api->log("portrait: %s racer %d: %s not found, the game's portrait stays", toma ? "TOMA" : "AY", r, w->name);
     }
