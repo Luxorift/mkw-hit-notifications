@@ -505,7 +505,8 @@ typedef struct {
     int32_t shown[2];          // racer shown by each control's last pending notice
     int secondary;             // control that still has to show the panel's own racer, -1 none
     int32_t secondary_racer;
-    struct { int set, logged; int32_t racer; double t0; uint64_t tex; char name[64]; } want[2];   // portrait per control
+    struct { int set, logged; int32_t racer; double t0; uint64_t tex, seed; char name[64]; } want[2];   // portrait per control
+    uint64_t icon_seed;        // a racer icon texture seen bound in this HUD: its icon textures are allocated around it
 } Panel;
 static Panel panels[8];
 static int npanels;
@@ -659,6 +660,8 @@ static void panel_init(Panel *p)
             }
         }
     }
+    memset(p->want, 0, sizeof p->want);
+    p->icon_seed = 0;   // a new HUD: the icon textures of the previous one may be gone
     p->ready = 1;
     api->log("hit-notifications: panel %d hybrid ready (HUD %.0fx%.0f)", p->player, p->root_w, p->root_h);
     if (DEV_LOG(1)) {
@@ -1004,7 +1007,6 @@ static int32_t racer_team(MkwCpu *c, uint64_t ctrl, int32_t racer)
 // a design set whose +0x148 is "Driver_<variant>_00". Only a loaded texture with exactly that name is bound, never
 // another one; if there is none the game's own binding stays.
 static int mapped(uint64_t a, size_t n);
-static uint64_t icon_seed;   // a racer icon texture seen bound: the icon textures are allocated around it
 
 static uint64_t design_set(uint32_t hash)
 {
@@ -1045,17 +1047,21 @@ static int icon_is(uint64_t t, const char *name, int exact)
 }
 static int icon_named(uint64_t t, const char *name) { return icon_is(t, name, 1); }
 
-// the loaded texture of that name, searched near the icon textures already seen (they share one allocation area)
-static uint64_t icon_find(const char *name)
+// the loaded texture of that name, searched near the icon textures already seen (they share one allocation area);
+// only when exactly one has it, so a leftover copy can never be taken for the live one
+static uint64_t icon_find(uint64_t seed, const char *name)
 {
-    if (!icon_seed) return 0;
-    uint64_t lo = (icon_seed & ~0xffffull) - 0x10000, hi = (icon_seed & ~0xffffull) + 0x20000;
+    if (!seed) return 0;
+    uint64_t lo = (seed & ~0xffffull) - 0x10000, hi = (seed & ~0xffffull) + 0x20000, found = 0;
     for (uint64_t page = lo; page < hi; page += 0x1000) {
         if (!mapped(page, 0x1000)) continue;
         for (uint64_t a = page; a < page + 0x1000; a += 16)
-            if (rd64(a) == main_base + prof->icon_tex_vt && icon_named(a, name)) return a;
+            if (rd64(a) == main_base + prof->icon_tex_vt && icon_named(a, name)) {
+                if (found) return 0;
+                found = a;
+            }
     }
-    return 0;
+    return found;
 }
 
 // after the game's update of a control: its portrait gets the texture of the shown racer's current appearance
@@ -1065,19 +1071,22 @@ static void portrait_fix(MkwCpu *c, Panel *p, uint64_t ctrl, int toma)
     uint64_t mat = pane && mapped(pane + 0xd8, 8) ? rd64(pane + 0xd8) : 0;
     if (!mat || (mat & 7) || !mapped(mat + 0x78, 8)) return;
     uint64_t cur = rd64(mat + 0x78);
-    if (icon_is(cur, "CommonCharaIcon_", 0)) icon_seed = cur;
+    if (icon_is(cur, "CommonCharaIcon_", 0)) p->icon_seed = cur;
     int32_t r = rd32(ctrl + (toma ? HIT_VICTIM : DMG_ATTACKER));
     __typeof__(p->want[0]) *w = &p->want[toma];
     if (!w->set || w->racer != r || w->t0 != p->t0) {   // another racer or a new notice: look again
-        w->set = 1; w->racer = r; w->t0 = p->t0; w->tex = 0; w->name[0] = 0;
+        w->set = 1; w->racer = r; w->t0 = p->t0; w->tex = 0; w->seed = 0; w->name[0] = 0; w->logged = 0;
         uint64_t list = r >= 0 ? racer_list(c, ctrl) : 0;
         if (list && r < rd32(list + 8)) {
             uint64_t e = rd64(list + 0x10) + (uint64_t)r * 0xd8;
-            if (readable(e) && icon_name((uint32_t)rd32(e + 0x58), w->name, sizeof w->name)) w->tex = icon_find(w->name);
+            if (readable(e)) icon_name((uint32_t)rd32(e + 0x58), w->name, sizeof w->name);
         }
-        if (verbose && w->name[0] && !w->tex)
-            api->log("portrait: %s racer %d: %s is not loaded, the game's portrait stays", toma ? "TOMA" : "AY", r, w->name);
-        w->logged = 0;
+    }
+    if (w->name[0] && !w->tex && w->seed != p->icon_seed) {   // look in the icon area again only once more of it is known
+        w->seed = p->icon_seed;
+        w->tex = icon_find(w->seed, w->name);
+        if (verbose && !w->tex && w->seed)
+            api->log("portrait: %s racer %d: %s not found, the game's portrait stays", toma ? "TOMA" : "AY", r, w->name);
     }
     if (w->tex && cur != w->tex && icon_named(w->tex, w->name)) {
         wr64(mat + 0x78, w->tex);
