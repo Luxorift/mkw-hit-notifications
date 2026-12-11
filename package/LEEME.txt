@@ -1,5 +1,5 @@
 Hit Notifications Everywhere / Avisos de golpes en todos los modos
-1.0.0 · Mario Kart World 1.8.0 / 1.9.0 · MKW Recomp (Windows x64)
+1.0.1-rc.1 · Mario Kart World 1.8.0 / 1.9.0 · MKW Recomp (Windows x64)
 
 Los avisos «¡TOMA!» / «¡AY!» de Batalla en todos los modos: Carrera VS,
 Grand Prix, Supervivencia y Batalla, en un jugador y en pantalla dividida

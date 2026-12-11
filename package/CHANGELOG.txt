@@ -1,3 +1,12 @@
+1.0.1-rc.1
+- Portraits always show the racer's current look: after an outfit change from
+  food, a Kamek transformation or the return to the original character, the
+  notice no longer shows another racer's portrait under the right name. /
+  Los retratos muestran siempre la apariencia vigente: tras cambiar de atuendo
+  con comida, una transformación de Kamek o la vuelta al personaje original,
+  el aviso ya no muestra el retrato de otro corredor con el nombre correcto.
+- Mario Kart World 1.9.0 support. / Compatibilidad con Mario Kart World 1.9.0.
+
 1.0.0
 - First release. Same features as 1.0.0-rc.3. / Primera versión. Igual que 1.0.0-rc.3.
 

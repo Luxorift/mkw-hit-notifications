@@ -1,5 +1,5 @@
 Hit Notifications Everywhere
-1.0.0 · Mario Kart World 1.8.0 / 1.9.0 · MKW Recomp (Windows x64)
+1.0.1-rc.1 · Mario Kart World 1.8.0 / 1.9.0 · MKW Recomp (Windows x64)
 
 Battle's "¡TOMA!" / "¡AY!" hit notices in every mode: VS Race, Grand Prix,
 Survival and Battle, single player and local split screen (2 to 4 players).

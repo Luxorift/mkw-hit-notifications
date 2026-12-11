@@ -26,7 +26,7 @@
 #include "hn_sigs_180.h"
 #include "hn_sigs_190.h"
 
-#define HN_VERSION "1.0.0"
+#define HN_VERSION "1.0.1-rc.1"
 
 // ---- per game version: the functions the plugin hooks or calls (main module offsets), and their signatures. The
 // struct offsets below are the same in both versions: the signature windows include the code that uses them.
