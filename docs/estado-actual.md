@@ -116,7 +116,7 @@ Detalle técnico: `docs/viabilidad.md`, `docs/fase-a.md`, `docs/fase-c.md`. No r
 - Icono del objeto responsable del golpe.
 - Calamar y Kamek (ver arriba).
 
-## 1.0.1-rc.1: retratos con la apariencia vigente (fix/retratos-dinamicos, 2026-12-11)
+## 1.0.1: retratos con la apariencia vigente (2026-12-11)
 
 Fallo (capturas 51-54 del usuario, `runs/manual-comida1.log`): tras comer, el nombre del corredor es correcto pero el
 retrato es el del aviso anterior de ese mismo control (Rey Boo, Bebé Rosalina, Luigi). No es «TOMA reutiliza AY»:
@@ -132,7 +132,9 @@ Causa (confirmada, `runs/food6.log`, `runs/food7.log`):
 
 Corrección (`portrait_fix`, tras la actualización nativa de cada control):
 - Nombre exacto desde la tabla de diseño del juego (el árbol que lee main+0x4e20e0 en 1.9.0 / 0x4f3da0 en 1.8.0):
-  hash `+0x58` -> conjunto de diseño -> `+0x148` = `Driver_<variante>_00` -> `CommonCharaIcon_` + ese nombre.
+  hash `+0x58` -> conjunto de diseño -> su ruta de recurso `Gyml/PartsDesignSetEx/Driver_<variante>_00` (buscada en
+  sus primeros 0x200 bytes, sin suponer desplazamiento) -> `CommonCharaIcon_Driver_<variante>_00`. En 1.9.0 `+0x148`
+  guarda el nombre suelto: si existe y no coincide, no se enlaza nada (13/13 coinciden en `runs/hash1.log`).
 - Búsqueda de la textura cargada con ese nombre exacto (vtable + nombre) alrededor de una textura de retrato ya vista
   en el mismo HUD; solo si hay exactamente una. Se resuelve una vez por aviso y corredor (no cada fotograma); cada
   fotograma solo se compara un puntero y, si difiere, se reescribe `+0x78`.
@@ -148,8 +150,11 @@ Evidencia:
 - `runs/mp4p.log` (4J, avisos demo, con Driver Outfit Selector): avisos en los paneles 0, 2 y 3; panel derecho 3
   TOMA Lakitu corregido (el juego tenía Mario) (`runs/mp4p/q3z.png`); Mario -> Mario idénticos en el panel 2.
 
-Pendiente: prueba manual del usuario (comida y cambios consecutivos de atuendo); filtro de equipos no revalidado (no
-se toca); perfil 1.8.0 pendiente de revalidar en juego (firmas verificadas por código, `+0x148` no comprobado en
-1.8.0: si no coincide no se enlaza nada y queda el comportamiento nativo).
-ZIP: `tools/package.ps1 -Version 1.0.1-rc.1` -> `dist/hit-notifications-everywhere-1.0.1-rc.1-world-1.8.0-1.9.0-win-x64.zip`.
-No publicado.
+- `runs/manual-rc1.log`: prueba manual del usuario con rc.1 (comió dos veces): sin fallos.
+- `runs/fix3.log` (nombre por ruta): 180 resoluciones, todas con textura; Kamek -> Topo Monty (`Totten`) del
+  jugador y de otro corredor a la vez; corrección real Pukupuku (el juego tenía WarioDiner).
+- 1.8.0 (`runs/v180fix.log`): el plugin arranca y pasa la comprobación de código con las firmas nuevas
+  (`testinstall-180`), pero no se puede jugar: el NUP de 1.8.0 ya no existe. Sin prueba en partida.
+
+Filtro de equipos no revalidado (no se toca). Publicado como 1.0.1 con aprobación del usuario.
+ZIP: `tools/package.ps1 -Version 1.0.1` -> `dist/hit-notifications-everywhere-1.0.1-world-1.8.0-1.9.0-win-x64.zip`.
