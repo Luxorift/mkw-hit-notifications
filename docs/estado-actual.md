@@ -115,3 +115,41 @@ Detalle técnico: `docs/viabilidad.md`, `docs/fase-a.md`, `docs/fase-c.md`. No r
 
 - Icono del objeto responsable del golpe.
 - Calamar y Kamek (ver arriba).
+
+## 1.0.1-rc.1: retratos con la apariencia vigente (fix/retratos-dinamicos, 2026-12-11)
+
+Fallo (capturas 51-54 del usuario, `runs/manual-comida1.log`): tras comer, el nombre del corredor es correcto pero el
+retrato es el del aviso anterior de ese mismo control (Rey Boo, Bebé Rosalina, Luigi). No es «TOMA reutiliza AY»:
+cada control conserva su propia textura anterior.
+
+Causa (confirmada, `runs/food6.log`, `runs/food7.log`):
+- El retrato (`P_CharaIcon_00`) muestra la textura que su material guarda en `+0x78`: objetos de 0xd0 bytes (vtable
+  1.9.0 main+0x350fce8, 1.8.0 main+0x34ddcc0) con el nombre en `+0x20`, p. ej. `CommonCharaIcon_Driver_RosettaOffroad_00`.
+- Al empezar la carrera se cargan las texturas de las variantes en juego. La comida solo cambia el hash de apariencia
+  de la entrada (`+0x58`); el juego carga entonces la textura nueva (`CommonCharaIcon_Driver_RosettaCasual_00`), pero
+  la búsqueda del aviso no la encuentra y no toca `+0x78`: queda la textura del aviso anterior.
+- El minimapa usa otro juego de texturas (`MapIcon_*`), por eso se ve bien; no es reutilizable para el aviso.
+
+Corrección (`portrait_fix`, tras la actualización nativa de cada control):
+- Nombre exacto desde la tabla de diseño del juego (el árbol que lee main+0x4e20e0 en 1.9.0 / 0x4f3da0 en 1.8.0):
+  hash `+0x58` -> conjunto de diseño -> `+0x148` = `Driver_<variante>_00` -> `CommonCharaIcon_` + ese nombre.
+- Búsqueda de la textura cargada con ese nombre exacto (vtable + nombre) alrededor de una textura de retrato ya vista
+  en el mismo HUD; solo si hay exactamente una. Se resuelve una vez por aviso y corredor (no cada fotograma); cada
+  fotograma solo se compara un puntero y, si difiere, se reescribe `+0x78`.
+- Si no se encuentra, se mantiene el enlace del juego. La semilla de búsqueda y la caché se reinician con cada HUD.
+- Firmas nuevas en `sigs.py` (árbol de diseño y vtable de texturas) para ambos perfiles.
+
+Evidencia:
+- `runs/fix1.log` (VS, solo comida, avisos demo): tras comer, el corredor 0 enlaza `RosettaCasual` en TOMA y en AY;
+  captura `runs/fix1/n1z.png`.
+- `runs/real2.log` (VS, golpes reales, verde/rojo/comida/Kamek): Kamek -> Goomba (Goomba -> Goomba, apariencias
+  idénticas), vuelta a Donkey Kong, AY y TOMA correctos (`runs/real2/p1z-p4z.png`). Corrección real: TOMA Wario, el
+  juego tenía `HeyhoRacing`.
+- `runs/mp4p.log` (4J, avisos demo, con Driver Outfit Selector): avisos en los paneles 0, 2 y 3; panel derecho 3
+  TOMA Lakitu corregido (el juego tenía Mario) (`runs/mp4p/q3z.png`); Mario -> Mario idénticos en el panel 2.
+
+Pendiente: prueba manual del usuario (comida y cambios consecutivos de atuendo); filtro de equipos no revalidado (no
+se toca); perfil 1.8.0 pendiente de revalidar en juego (firmas verificadas por código, `+0x148` no comprobado en
+1.8.0: si no coincide no se enlaza nada y queda el comportamiento nativo).
+ZIP: `tools/package.ps1 -Version 1.0.1-rc.1` -> `dist/hit-notifications-everywhere-1.0.1-rc.1-world-1.8.0-1.9.0-win-x64.zip`.
+No publicado.

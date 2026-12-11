@@ -1,5 +1,5 @@
 # Builds the distribution plugin and packs the GameBanana ZIP (mod manager layout: hit-notifications/...).
-#   tools/package.ps1 -Version 1.0.0-rc.2
+#   tools/package.ps1 -Version 1.0.1-rc.1
 # Only the plugin, the readmes, the changelog and MKW Recomp's plugin header license: no dev tools, test mods, logs,
 # saves or game files.
 param([Parameter(Mandatory)][string]$Version)
@@ -18,7 +18,7 @@ foreach ($f in 'README.txt', 'LEEME.txt', 'CHANGELOG.txt') { Copy-Item (Join-Pat
 Copy-Item (Join-Path $root 'include\LICENSE-mkw-recomp.txt') (Join-Path $mod 'MKW-Recomp-LICENSE.txt')
 $dist = Join-Path $root 'dist'
 New-Item -ItemType Directory -Force $dist | Out-Null
-$zip = Join-Path $dist "hit-notifications-everywhere-$Version-world-1.8.0-win-x64.zip"
+$zip = Join-Path $dist "hit-notifications-everywhere-$Version-world-1.8.0-1.9.0-win-x64.zip"
 Remove-Item $zip -ErrorAction SilentlyContinue
 Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
 $z = [IO.Compression.ZipFile]::Open($zip, 'Create')

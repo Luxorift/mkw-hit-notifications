@@ -6,11 +6,12 @@ the plugin relies on. The values are checked at run time before any hook is inst
     py -3.12 tools/analysis/sigs.py 190 work/map-190.json > src/hn_sigs_190.h    (another build, offsets moved by port.py)
 """
 import json
+import os
 import struct
 import sys
 from pathlib import Path
 
-WORK = Path(__file__).resolve().parents[2] / "work"
+WORK = Path(os.environ.get("HN_WORK") or Path(__file__).resolve().parents[2] / "work")   # HN_WORK=work/180 for 1.8.0
 
 # (offset, number of words, why)
 CODE = [
@@ -46,6 +47,8 @@ CODE = [
     (0x1c7f530, 3, "kart: [+0x248]+0xc8"),
     (0x2f99ac, 4, "ui2d: translate store raises flags +0x58 bit 4 (matrix dirty)"),
     (0x3ea8c0, 12, "game text box: set text (len -1 = to the NUL), buffer +0x200, capacity +0x1f8"),
+    (0x4f3db8, 26, "design table: appearance hash -> design set ([[[[G]+0x20]+8]+0x28] tree, key +0x18, value +0x20)"),
+    (0x9f0be0, 7, "texture info init: vtable of the racer icon textures"),
 ]
 SLOTS = [
     (0x362fc20, 0x1dede0, "kart update"),

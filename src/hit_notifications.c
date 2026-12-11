@@ -26,7 +26,7 @@
 #include "hn_sigs_180.h"
 #include "hn_sigs_190.h"
 
-#define HN_VERSION "1.0.0"
+#define HN_VERSION "1.0.1-rc.1"
 
 // ---- per game version: the functions the plugin hooks or calls (main module offsets), and their signatures. The
 // struct offsets below are the same in both versions: the signature windows include the code that uses them.
@@ -37,17 +37,18 @@ typedef struct {
     uint32_t kart_update, hit_calc, dmg_calc, battle_balloon, battle_coin, item_msg;
     uint32_t panel_racer, set_text, state_change, racer_list_handle, racer_list, racer_team, msg_int1, msg_int2;
     uint32_t gesso_slot, gesso_calc;   // Blooper research (HN_EXPERIMENTAL_BLOOPER), 1.8.0 only
+    uint32_t design_db, icon_tex_vt;   // portraits: design table global, racer icon texture vtable
 } HnProfile;
 #define HN_N(a) (sizeof (a) / sizeof (a)[0])
 static const HnProfile profiles[] = {
     {"1.8.0", hn_code_180, HN_N(hn_code_180), hn_slots_180, HN_N(hn_slots_180),
      0x1dede0, 0x3689b0, 0x4f7d90, 0x23b6230, 0x23b7ef0, 0xa7fb80,
      0x4e9e60, 0x3ea8c0, 0x584ac0, 0x8974a0, 0xc75dc0, 0x8f8b10, 0x773010, 0x774b40,
-     0x35a4a50, 0x209f040},
+     0x35a4a50, 0x209f040, 0x36cdbd8, 0x34ddcc0},
     {"1.9.0", hn_code_190, HN_N(hn_code_190), hn_slots_190, HN_N(hn_slots_190),
      0x1e8e70, 0x434130, 0xc2b90, 0x23e4470, 0x23e6130, 0xaecd30,
      0x4d02c0, 0x5ecd00, 0x2d1a10, 0xbf350, 0xc3c9d0, 0x8e57d0, 0x77c210, 0x77de50,
-     0, 0},
+     0, 0, 0x3700b78, 0x350fce8},
 };
 static const HnProfile *prof;
 #define FN(f) (main_base + prof->f)
@@ -68,6 +69,7 @@ static uint64_t rd64(uint64_t a) { uint64_t v; memcpy(&v, mkw_guest_ptr(a), 8); 
 static int32_t rd32(uint64_t a) { int32_t v; memcpy(&v, mkw_guest_ptr(a), 4); return v; }
 static uint8_t rd8(uint64_t a) { return *(volatile uint8_t *)mkw_guest_ptr(a); }
 static void wr32(uint64_t a, int32_t v) { memcpy(mkw_guest_ptr(a), &v, 4); }
+static void wr64(uint64_t a, uint64_t v) { memcpy(mkw_guest_ptr(a), &v, 8); }
 static void wr8(uint64_t a, uint8_t v) { *(volatile uint8_t *)mkw_guest_ptr(a) = v; }
 static uint64_t ptr_at(uint64_t a) { return readable(a) && !(a & 7) ? rd64(a) : 0; }
 
@@ -87,7 +89,7 @@ enum {
     KART_REACTION = 0x150, VM_ACTION = 0x158, ACTION_INK = 0x1ac, REACTION_TYPE = 0x20, REACTION_ATTACKER = 0x28,
     CTRL_LAYOUT = 0x48, LAYOUT_PART = 8, PART_ACTIVE = 0x4c, CTRL_PANEL_PLAYER_SLOT = 0x98,
     HIT_VICTIM = 0x278, HIT_PENDING = 0x27c, HIT_ATTACKER = 0x280,
-    DMG_ATTACKER = 0x280, DMG_PENDING = 0x284, DMG_VICTIM = 0x288,
+    DMG_ATTACKER = 0x280, DMG_PENDING = 0x284, DMG_VICTIM = 0x288, DMG_SHOWN_SET = 0x2c4,
 };
 
 // ---- development only (MKW_HIT_NOTIFICATIONS_DEMO=1): a made-up hit every few seconds, alternating "¡TOMA!" and
@@ -130,6 +132,9 @@ static struct { uint64_t comp; int32_t racer; int32_t boo_target; } comps[32];
 static atomic_int thunder_user = -1;
 static atomic_ullong thunder_ms;
 static int research;
+#ifdef HN_DEV
+static int no_shown_fix;   // MKW_HIT_NOTIFICATIONS_NO_SHOWN_FIX=1: reproduce the 1.9.0 racer-0 portrait (before/after)
+#endif
 
 // Game code the plugin calls writes its results to guest memory only: never to the plugin's own (host) stack, which
 // MKW Recomp 0.1.24 no longer lets guest code write. Out-parameters and strings go to scratch space taken from the
@@ -500,6 +505,8 @@ typedef struct {
     int32_t shown[2];          // racer shown by each control's last pending notice
     int secondary;             // control that still has to show the panel's own racer, -1 none
     int32_t secondary_racer;
+    struct { int set, logged; int32_t racer; double t0; uint64_t tex, seed; char name[64]; } want[2];   // portrait per control
+    uint64_t icon_seed;        // a racer icon texture seen bound in this HUD: its icon textures are allocated around it
 } Panel;
 static Panel panels[8];
 static int npanels;
@@ -553,6 +560,8 @@ static Panel *panel_for(MkwCpu *c, uint64_t ctrl, int toma)
     unlock();
     return p;
 }
+
+
 
 static void panel_init(Panel *p)
 {
@@ -651,6 +660,8 @@ static void panel_init(Panel *p)
             }
         }
     }
+    memset(p->want, 0, sizeof p->want);
+    p->icon_seed = 0;   // a new HUD: the icon textures of the previous one may be gone
     p->ready = 1;
     api->log("hit-notifications: panel %d hybrid ready (HUD %.0fx%.0f)", p->player, p->root_w, p->root_h);
     if (DEV_LOG(1)) {
@@ -943,6 +954,14 @@ static void set_pending(MkwCpu *c, uint64_t ctrl, int toma, int32_t shown, int32
     } else {
         wr32(ctrl + DMG_ATTACKER, shown);
         wr32(ctrl + DMG_VICTIM, checked);
+        // The Damaged In state of 1.9.0 (main+0x24b6278) reads its "racer shown" flag (+0x2c4) before setting it and,
+        // the first time, shows racer 0 instead of the attacker: the first notice of every HUD drew racer 0's
+        // portrait and name (player 1's in split screen). With the flag already set it always shows +0x280. In 1.8.0
+        // the same flag is set there unconditionally, so this changes nothing.
+#ifdef HN_DEV
+        if (!no_shown_fix)
+#endif
+        wr8(ctrl + DMG_SHOWN_SET, 1);
         atomic_thread_fence(memory_order_release);
         wr8(ctrl + DMG_PENDING, 1);
     }
@@ -950,9 +969,8 @@ static void set_pending(MkwCpu *c, uint64_t ctrl, int toma, int32_t shown, int32
 
 // Teams (what the game's battle notices check, main+0x23b692c): a control's racer list (0x8974a0, 0xc75dc0), entries
 // of 0xd8 bytes; 0x8f8b10 gives an entry's team, 0 outside team play.
-static int32_t racer_team(MkwCpu *c, uint64_t ctrl, int32_t racer)
+static uint64_t racer_list(MkwCpu *c, uint64_t ctrl)
 {
-    if (racer < 0) return -1;
     uint64_t saved[8], sp;
     memcpy(saved, c->x, sizeof saved);
     int32_t handle = (int32_t)api->call(c, FN(racer_list_handle), 1, ctrl);
@@ -960,8 +978,18 @@ static int32_t racer_team(MkwCpu *c, uint64_t ctrl, int32_t racer)
     wr32(g, handle);
     uint64_t list = api->call(c, FN(racer_list), 1, g);
     c->sp = sp;
+    memcpy(c->x, saved, sizeof saved);
+    return readable(list) && !(list & 7) ? list : 0;
+}
+
+static int32_t racer_team(MkwCpu *c, uint64_t ctrl, int32_t racer)
+{
+    if (racer < 0) return -1;
+    uint64_t list = racer_list(c, ctrl);
+    uint64_t saved[8];
+    memcpy(saved, c->x, sizeof saved);
     int32_t team = -1;
-    if (readable(list) && !(list & 7) && racer < rd32(list + 8)) {
+    if (list && racer < rd32(list + 8)) {
         uint64_t entry = rd64(list + 0x10) + (uint64_t)racer * 0xd8;
         if (readable(entry)) team = (int32_t)api->call(c, FN(racer_team), 1, entry);
     }
@@ -969,10 +997,213 @@ static int32_t racer_team(MkwCpu *c, uint64_t ctrl, int32_t racer)
     return team;
 }
 
+// ---- portraits of the current appearance
+// A notice portrait (P_CharaIcon_00) shows the texture its material holds at +0x78, a racer icon texture named
+// "CommonCharaIcon_Driver_<variant>_00". The game binds it when the notice opens, finding the texture of the racer's
+// appearance among those registered when the race started. An appearance that changes during the race (an outfit
+// from food) gets its texture loaded under its own name, but the notice does not find it and leaves the texture of the
+// control's previous notice: another racer's portrait under the right name. So the plugin names the texture itself.
+// The appearance is the racer entry's +0x58 hash; the game's design table (the tree read by main+0x4e20e0) maps it to
+// a design set whose +0x148 is "Driver_<variant>_00". Only a loaded texture with exactly that name is bound, never
+// another one; if there is none the game's own binding stays.
+static int mapped(uint64_t a, size_t n);
+
+static uint64_t design_set(uint32_t hash)
+{
+    uint64_t g = ptr_at(main_base + prof->design_db), p = g && mapped(g, 8) ? ptr_at(g) : 0;
+    uint64_t q = p && mapped(p + 0x20, 8) ? ptr_at(p + 0x20) : 0, r = q && mapped(q + 8, 8) ? ptr_at(q + 8) : 0;
+    uint64_t n = r && mapped(r + 0x28, 8) ? ptr_at(r + 0x28) : 0;
+    for (int i = 0; n && i < 64 && mapped(n, 0x28); ++i) {   // a balanced tree: a few dozen levels at most
+        uint32_t k = (uint32_t)rd32(n + 0x18);
+        if (hash == k) return ptr_at(n + 0x20);
+        n = ptr_at(n + (hash < k ? 0 : 8));
+    }
+    return 0;
+}
+
+// "CommonCharaIcon_" + the design set's name, or 0
+static int icon_name(uint32_t hash, char *out, size_t size)
+{
+    uint64_t set = design_set(hash);
+    uint64_t s = set && mapped(set + 0x148, 8) ? rd64(set + 0x148) : 0;
+    if (!s || !mapped(s, 48)) return 0;
+    const char *v = (const char *)mkw_guest_ptr(s);
+    if (strncmp(v, "Driver_", 7)) return 0;
+    size_t len = strnlen(v, 40);
+    if (len >= 40) return 0;
+    for (size_t i = 0; i < len; ++i) if (v[i] < 33 || v[i] > 126) return 0;
+    return snprintf(out, size, "CommonCharaIcon_%s", v) < (int)size;
+}
+
+// a racer icon texture (+0x20: its name, inline, NUL-terminated within 48 bytes) whose name is `name` (exact) or
+// starts with it
+static int icon_is(uint64_t t, const char *name, int exact)
+{
+    if (!t || (t & 7) || !mapped(t, 0x60) || rd64(t) != main_base + prof->icon_tex_vt) return 0;
+    const char *n = (const char *)mkw_guest_ptr(t + 0x20);
+    size_t len = strlen(name);
+    if (len >= 48 || memcmp(n, name, len)) return 0;
+    return !exact || n[len] == 0;
+}
+static int icon_named(uint64_t t, const char *name) { return icon_is(t, name, 1); }
+
+// the loaded texture of that name, searched near the icon textures already seen (they share one allocation area);
+// only when exactly one has it, so a leftover copy can never be taken for the live one
+static uint64_t icon_find(uint64_t seed, const char *name)
+{
+    if (!seed) return 0;
+    uint64_t lo = (seed & ~0xffffull) - 0x10000, hi = (seed & ~0xffffull) + 0x20000, found = 0;
+    for (uint64_t page = lo; page < hi; page += 0x1000) {
+        if (!mapped(page, 0x1000)) continue;
+        for (uint64_t a = page; a < page + 0x1000; a += 16)
+            if (rd64(a) == main_base + prof->icon_tex_vt && icon_named(a, name)) {
+                if (found) return 0;
+                found = a;
+            }
+    }
+    return found;
+}
+
+// after the game's update of a control: its portrait gets the texture of the shown racer's current appearance
+static void portrait_fix(MkwCpu *c, Panel *p, uint64_t ctrl, int toma)
+{
+    uint64_t pane = p->leaf[toma ? LEAF_V_ICON : LEAF_A_ICON];
+    uint64_t mat = pane && mapped(pane + 0xd8, 8) ? rd64(pane + 0xd8) : 0;
+    if (!mat || (mat & 7) || !mapped(mat + 0x78, 8)) return;
+    uint64_t cur = rd64(mat + 0x78);
+    if (icon_is(cur, "CommonCharaIcon_", 0)) p->icon_seed = cur;
+    int32_t r = rd32(ctrl + (toma ? HIT_VICTIM : DMG_ATTACKER));
+    __typeof__(p->want[0]) *w = &p->want[toma];
+    if (!w->set || w->racer != r || w->t0 != p->t0) {   // another racer or a new notice: look again
+        w->set = 1; w->racer = r; w->t0 = p->t0; w->tex = 0; w->seed = 0; w->name[0] = 0; w->logged = 0;
+        uint64_t list = r >= 0 ? racer_list(c, ctrl) : 0;
+        if (list && r < rd32(list + 8)) {
+            uint64_t e = rd64(list + 0x10) + (uint64_t)r * 0xd8;
+            if (readable(e)) icon_name((uint32_t)rd32(e + 0x58), w->name, sizeof w->name);
+        }
+    }
+    if (w->name[0] && !w->tex && w->seed != p->icon_seed) {   // look in the icon area again only once more of it is known
+        w->seed = p->icon_seed;
+        w->tex = icon_find(w->seed, w->name);
+        if (verbose && !w->tex && w->seed)
+            api->log("portrait: %s racer %d: %s not found, the game's portrait stays", toma ? "TOMA" : "AY", r, w->name);
+    }
+    if (w->tex && cur != w->tex && icon_named(w->tex, w->name)) {
+        wr64(mat + 0x78, w->tex);
+        // once the notice is in, a different texture is the game's miss (before, it is the previous notice's)
+        if (verbose && !w->logged && p->t0 >= 0 && now_s() - p->t0 > 0.1) {
+            w->logged = 1;
+            const char *was = icon_is(cur, "", 0) ? (const char *)mkw_guest_ptr(cur + 0x20) : "?";
+            api->log("portrait: %s racer %d shows %s (the game had %.48s)", toma ? "TOMA" : "AY", r, w->name, was);
+        }
+    }
+}
+
+#ifdef HN_DEV
+// research (MKW_HIT_NOTIFICATIONS_LOG=2): which words of the racer list entries change during a race (outfit changes by
+// food, Kamek), and what the portrait helper (ctrl+0x360, entry copy at +0x2b0) holds when a notice opens
+static uint32_t entry_snap[32][0xd8 / 4];
+static uint64_t tex_seed;   // a racer icon texture seen bound to a portrait: the racer icon table is around it
+static int mapped(uint64_t a, size_t n);
+static void tex_table_dump(const char *why)
+{
+    if (!tex_seed) return;
+    uint64_t vt = rd64(tex_seed);
+    for (uint64_t a = (tex_seed & ~0xfffull) - 0x8000; a < (tex_seed & ~0xfffull) + 0x10000; a += 8) {
+        if (!mapped(a, 0x60) || rd64(a) != vt) continue;
+        const char *n = (const char *)mkw_guest_ptr(a + 0x20);
+        if (strncmp(n, "CommonCharaIcon", 15)) continue;
+        api->log("textable %s %llx id %llx %.48s", why, (unsigned long long)a, (unsigned long long)rd64(a + 8), n);
+    }
+}
+// research (1.9.0): the game's hash -> object tree used by main+0x4e20e0 for the appearance hash (+0x58)
+static uint64_t hash_obj(uint32_t hash)
+{
+    uint64_t g = ptr_at(main_base + 0x3700b78), p = g ? ptr_at(g) : 0, q = p ? ptr_at(p + 0x20) : 0, r = q ? ptr_at(q + 8) : 0;
+    uint64_t n = r ? ptr_at(r + 0x28) : 0;
+    for (int i = 0; n && i < 64 && readable(n); ++i) {
+        uint32_t k = (uint32_t)rd32(n + 0x18);
+        if (hash < k) n = ptr_at(n);
+        else if (hash > k) n = ptr_at(n + 8);
+        else return ptr_at(n + 0x20);
+    }
+    return 0;
+}
+static void hash_dump(uint32_t hash)
+{
+    uint64_t o = hash_obj(hash);
+    api->log("hashobj %x -> %llx", hash, (unsigned long long)o);
+    if (!o || !mapped(o, 0x200)) return;
+    for (int w = 0; w < 0x200 / 8; ++w) {   // strings one pointer away (and two, through a {ptr,len} pair)
+        uint64_t s = rd64(o + (uint64_t)w * 8);
+        if (!s || !mapped(s, 32)) continue;
+        const char *cs = (const char *)mkw_guest_ptr(s);
+        int ok = 1;
+        for (int i = 0; i < 4; ++i) if (cs[i] < 32 || cs[i] > 126) ok = 0;
+        if (ok) api->log("hashobj %x +%x: \"%.60s\"", hash, w * 8, cs);
+        uint64_t s2 = mapped(s, 8) ? rd64(s) : 0;
+        if (s2 && mapped(s2, 32)) {
+            const char *c2 = (const char *)mkw_guest_ptr(s2);
+            int ok2 = 1;
+            for (int i = 0; i < 4; ++i) if (c2[i] < 32 || c2[i] > 126) ok2 = 0;
+            if (ok2) api->log("hashobj %x +%x->: \"%.60s\"", hash, w * 8, c2);
+        }
+    }
+}
+static int redump;
+static void entry_trace(MkwCpu *c, uint64_t ctrl, const char *why)
+{
+    if (redump > 0 && !strcmp(why, "change")) { --redump; tex_table_dump("after +58 change"); }   // async loads
+    uint64_t list = racer_list(c, ctrl);
+    if (!list) return;
+    int n = rd32(list + 8);
+    for (int r = 0; r < n && r < 32; ++r) {
+        uint64_t e = rd64(list + 0x10) + (uint64_t)r * 0xd8;
+        if (!readable(e)) continue;
+        char line[900]; size_t len = 0;
+        for (int w = 0x40 / 4; w < 0xd8 / 4; ++w) {
+            uint32_t v = (uint32_t)rd32(e + (uint64_t)w * 4);
+            if (v != entry_snap[r][w] && len < sizeof line - 40)
+                len += (size_t)snprintf(line + len, sizeof line - len, " +%02x:%x>%x", w * 4, entry_snap[r][w], v);
+            entry_snap[r][w] = v;
+        }
+        if (len && strstr(line, " +58:") && !strstr(line, " +58:0>")) { tex_table_dump("at +58 change"); redump = 3; }
+        if (len) {
+            SYSTEMTIME st;
+            GetLocalTime(&st);
+            api->log("entry %02d:%02d:%02d %s racer %d:%s", st.wHour, st.wMinute, st.wSecond, why, r, line);
+        }
+    }
+}
+static int mapped(uint64_t a, size_t n);
+static void helper_trace(uint64_t ctrl, int toma, int32_t shown)
+{
+    uint64_t h = ptr_at(ctrl + 0x360);
+    if (!readable(h) || !mapped(h + 0x2b0, 0xe0) || !mapped(h + 0x388, 4)) {
+        api->log("helper %s: none", toma ? "TOMA" : "AY");
+        return;
+    }
+    uint64_t e = h + 0x2b0;
+    char name[24] = {0};
+    uint64_t s = ptr_at(e);
+    if (s && !mapped(s, 48)) s = 0;
+    for (int i = 0; s && i < 23; ++i) { uint16_t ch = (uint16_t)(rd32(s + (uint64_t)i * 2) & 0xffff); if (!ch) break; name[i] = ch < 128 ? (char)ch : '?'; }
+    api->log("helper %s shown %d: name %s +50 %x +54 %x +58 %x +5c %x +60 %x +64 %x +68 %x dirty %x h388 %x", toma ? "TOMA" : "AY",
+             shown, name, rd32(e + 0x50), rd32(e + 0x54), rd32(e + 0x58), rd32(e + 0x5c), rd32(e + 0x60), rd32(e + 0x64),
+             rd32(e + 0x68), rd32(e + 0xd4), rd32(h + 0x388) & 0xffff);
+}
+#endif
+
 static void notice_update(MkwCpu *c, int toma)
 {
     uint64_t ctrl = c->x[0];
     uint64_t now = GetTickCount64();
+#ifdef HN_DEV
+    if (DEV_LOG(1) && toma) {
+        static uint64_t next_snap;
+        if (now >= next_snap) { next_snap = now + 2000; entry_trace(c, ctrl, "change"); }
+    }
+#endif
     if (!readable(ctrl) || (ctrl & 7)) return;
     uint64_t part = ptr_at(ptr_at(ctrl + CTRL_LAYOUT) + LAYOUT_PART);
     if (!part || rd8(part + PART_ACTIVE) != 1) return;
@@ -1036,6 +1267,17 @@ static void notice_update(MkwCpu *c, int toma)
         p->shown[toma] = p->secondary_racer;
         p->secondary = -1;
     }
+#ifdef HN_DEV
+    if (DEV_LOG(1) && p->t0 >= 0) {   // what each half shows once the pair is in
+        static double traced[8][2];
+        int pi = (int)(p - panels);
+        if (traced[pi][toma] != p->t0 && now_s() - p->t0 > 0.6) {
+            traced[pi][toma] = p->t0;
+            helper_trace(ctrl, toma, rd32(ctrl + (toma ? HIT_VICTIM : DMG_ATTACKER)));
+            if (toma) entry_trace(c, ctrl, "at-notice");
+        }
+    }
+#endif
     // 3. the arrow glyph, once per HUD (a guest call)
     if (p->arrow && !p->arrow_set) {
         uint64_t saved[8], sp;
@@ -1133,6 +1375,59 @@ static void notice_post(MkwCpu *c, int toma)
     if (!p || p->ready != 1) return;
     uint64_t body = toma ? p->hit_inout : p->dmg_inout;
     if (body) wr8(body + PANE_FLAG, (uint8_t)(rd8(body + PANE_FLAG) & ~0x02));
+    portrait_fix(c, p, ctrl, toma);
+#ifdef HN_DEV
+    if (DEV_LOG(1) && p->t0 >= 0) {   // research: the portrait panes as the game left them after its own update
+        static double traced[8][2];
+        int pi = (int)(p - panels);
+        double t = now_s() - p->t0;
+        if (traced[pi][toma] != p->t0 && t > 0.7) {
+            traced[pi][toma] = p->t0;
+            int k0 = toma ? LEAF_V_ICON : LEAF_A_ICON;
+            uint64_t a = p->leaf[k0], b = p->leaf[k0 + 1];
+            {   // shown name and the shown racer's current entry (appearance hashes, transformed bit 0x80 of +0xd0)
+                int32_t r = rd32(ctrl + (toma ? HIT_VICTIM : DMG_ATTACKER));
+                uint64_t tn = toma ? p->hit_tname : p->dmg_tname, buf = tn ? ptr_at(tn + 0x200) : 0;
+                char nm[24] = {0};
+                for (int i = 0; buf && mapped(buf, 46) && i < 23; ++i) {
+                    uint16_t ch = (uint16_t)(rd32(buf + (uint64_t)i * 2) & 0xffff);
+                    if (!ch) break;
+                    nm[i] = ch < 128 ? (char)ch : '?';
+                }
+                uint64_t list = racer_list(c, ctrl), e = list && r >= 0 && r < rd32(list + 8) ? rd64(list + 0x10) + (uint64_t)r * 0xd8 : 0;
+                SYSTEMTIME st;
+                GetLocalTime(&st);
+                api->log("shown %02d:%02d:%02d %s panel %d racer %d game-used %d name '%s' entry +58 %x +68 %x +88 %x +d0 %x",
+                         st.wHour, st.wMinute, st.wSecond, toma ? "TOMA" : "AY", p->player, r,
+                         rd32(ctrl + (toma ? 0x2b8 : 0x2c0)), nm,
+                         e ? rd32(e + 0x58) : 0, e ? rd32(e + 0x68) : 0, e ? rd32(e + 0x88) : 0, e ? rd32(e + 0xd0) : 0);
+            }
+            api->log("icons %s panel %d racer %d: _00 flags %02x alpha %u base %u mat %llx | _01 flags %02x alpha %u base %u mat %llx",
+                     toma ? "TOMA" : "AY", p->player, rd32(ctrl + (toma ? HIT_VICTIM : DMG_ATTACKER)),
+                     a ? rd8(a + PANE_FLAG) : 0, a ? rd8(a + PANE_ALPHA) : 0, p->leaf_base[k0],
+                     (unsigned long long)(a && mapped(a + 0xd8, 8) ? rd64(a + 0xd8) : 0), b ? rd8(b + PANE_FLAG) : 0, b ? rd8(b + PANE_ALPHA) : 0,
+                     p->leaf_base[k0 + 1], (unsigned long long)(b && mapped(b + 0xd8, 8) ? rd64(b + 0xd8) : 0));
+            uint64_t m = a && mapped(a + 0xd8, 8) ? rd64(a + 0xd8) : 0;
+            if (m && mapped(m + 0x78, 8)) {   // the portrait's bound texture (material +0x78) and its name
+                uint64_t tx = rd64(m + 0x78);
+                char tn[64] = {0};
+                if (tx && mapped(tx + 0x20, 64)) memcpy(tn, mkw_guest_ptr(tx + 0x20), 63);
+                if (!tex_seed && !strncmp(tn, "CommonCharaIcon", 15)) { tex_seed = tx; tex_table_dump("first"); }
+                {   // the appearance hash of each racer shown, once
+                    static uint32_t done[64]; static int nd;
+                    uint64_t l2 = racer_list(c, ctrl);
+                    int32_t rr = rd32(ctrl + (toma ? HIT_VICTIM : DMG_ATTACKER));
+                    uint32_t hh = l2 && rr >= 0 && rr < rd32(l2 + 8) ? (uint32_t)rd32(rd64(l2 + 0x10) + (uint64_t)rr * 0xd8 + 0x58) : 0;
+                    int seen = 0;
+                    for (int i = 0; i < nd; ++i) if (done[i] == hh) seen = 1;
+                    if (hh && !seen && nd < 64 && !strcmp(prof->game, "1.9.0")) { done[nd++] = hh; hash_dump(hh); }
+                }
+                api->log("tex %s racer %d: %llx '%s'", toma ? "TOMA" : "AY", rd32(ctrl + (toma ? HIT_VICTIM : DMG_ATTACKER)),
+                         (unsigned long long)tx, tn);
+            }
+        }
+    }
+#endif
     impact_pop(p, toma);
 }
 
@@ -1193,6 +1488,7 @@ static int verify(void)
     }
     return 1;
 }
+
 
 static void loaded(void *user)
 {
@@ -1262,6 +1558,8 @@ MKW_PLUGIN_EXPORT int mkw_plugin_init(const MkwPluginApi *runtime, uint32_t vers
     const char *mi = getenv("MKW_HIT_NOTIFICATIONS_MIRROR");
     if (mi && *mi == '1' && runtime->size >= offsetof(MkwPluginApi, input_filter) + sizeof runtime->input_filter)
         api->input_filter(mirror_pad, NULL);
+    const char *nf = getenv("MKW_HIT_NOTIFICATIONS_NO_SHOWN_FIX");
+    no_shown_fix = nf && *nf == '1';
     const char *d = getenv("MKW_HIT_NOTIFICATIONS_DEMO");
     demo = d ? atoi(d) : 0;
     if (demo < 0 || demo > 4) demo = 0;
