@@ -1,6 +1,6 @@
 # Hit Notifications Everywhere (MKW Recomp)
 
-A plugin mod for **Mario Kart World 1.8.0** on [MKW Recomp](https://github.com/adriadam10/mkw-recomp) that brings
+A plugin mod for **Mario Kart World 1.9.0** (and 1.8.0) on [MKW Recomp](https://github.com/adriadam10/mkw-recomp) that brings
 Battle's "¡TOMA!" / "¡AY!" hit notices to every mode (VS Race, Grand Prix, Survival and Battle), showing
 **attacker → victim** with the game's own portraits, names, fonts and animations, in single player and local split
 screen with up to 4 players.
@@ -15,7 +15,7 @@ Requires the zig compiler that MKW Recomp installs (`setup/zig/zig.exe`).
 ```powershell
 tools/build.ps1                         # unit tests + build/mod/hit-notifications
 tools/build.ps1 -Dev                    # development build (demo notices, extra logs)
-tools/package.ps1 -Version 1.0.0        # distribution ZIP in dist/
+tools/package.ps1 -Version 1.0.1        # distribution ZIP in dist/
 ```
 
 ## Layout
